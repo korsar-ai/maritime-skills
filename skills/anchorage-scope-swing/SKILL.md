@@ -1,0 +1,20 @@
+---
+name: anchorage-scope-swing
+description: Calculate safe anchor chain/rode scope, horizontal swing radius, and hazard clearance for a vessel given water depth, bow roller height, wind speed, bottom type, and vessel length. Use for anchorage planning and overnight swing checks.
+---
+
+# Anchorage Scope & Swing Radius Calculator
+
+Use this skill to compute minimum safe anchor rode length and worst-case 360° swing radius before dropping the hook.
+
+## Command
+
+```bash
+python3 skills/anchorage-scope-swing/scripts/anchorage.py \
+  --depth-m 6.5 --bow-height-m 1.4 --tide-rise-m 0.5 --loa-m 12.5 \
+  --wind-kt 24 --rode chain --bottom sand --hazard-dist-m 55
+```
+
+## Notes
+- Scope is always calculated from **vertical distance = water depth + bow roller height + expected tide rise**, never water depth alone.
+- In Mediterranean / Adriatic anchorages with tight bays, verify swing clearance against rocks, shoals, and neighboring boats on `https://map.korsar.ai/`.

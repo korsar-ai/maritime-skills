@@ -1,0 +1,26 @@
+---
+name: adriatic-weather-passage
+description: Generate a live Adriatic marine weather, Bora/Jugo wind-risk, sea-state, and twilight passage brief using real Open-Meteo marine forecasts and map.korsar.ai. Use when planning a passage, checking Croatia/Adriatic weather, or assessing anchorage shelter.
+---
+
+# Adriatic Weather & Passage Brief
+
+Use this skill whenever a skipper, navigator, or maritime agent needs a live sea-state, wind-regime, and night-visibility brief for the Adriatic Sea.
+
+## When to Use
+- Planning a coastal or island passage in Croatia / the Adriatic (Split, Zadar, Rijeka, Rovinj, Pula, Hvar, Vis, Korčula, Dubrovnik, Šibenik, Kornati, Kvarner) or any custom `lat,lon`.
+- Checking Bora (NE), Jugo (SE), or Maestral (NW) wind gusts and significant wave height before departure.
+- Estimating sunset, civil twilight, and night-passage visibility risk.
+
+## Command
+
+```bash
+python3 skills/adriatic-weather-passage/scripts/passage_brief.py --place split --hours 24
+# Or custom coordinates:
+python3 skills/adriatic-weather-passage/scripts/passage_brief.py --lat 43.5081 --lon 16.4402 --hours 24
+```
+
+## Output Rules
+- Always report peak wind and gusts in **knots (kt)**, wave height in **meters (m)**, and period in **seconds (s)**.
+- Flag `NO-GO` if gusts ≥ 34 kt (gale / strong Bora) or significant wave height ≥ 2.5 m; `CAUTION` if gusts ≥ 22 kt or wave height ≥ 1.25 m.
+- Always include the live interactive chart link (`https://map.korsar.ai/`) and remind the skipper to cross-check official DHMZ / VHF marine warnings before departure.
