@@ -1,0 +1,19 @@
+---
+name: dead-reckoning-fix
+description: Compute a dead-reckoning position by rhumb-line sailing from course, speed and time, and derive set and drift from an observed fix. Use for plotting DR positions and estimating current when GPS is degraded.
+---
+
+# Dead Reckoning, Set and Drift
+
+Use this skill for deterministic calculations; never do this arithmetic mentally.
+
+## Command
+
+```bash
+python3 skills/dead-reckoning-fix/scripts/dr.py --lat 43.5 --lon 16.4 --course-deg 0 --speed-kt 6 --hours 10 --obs-lat 44.55 --obs-lon 16.4 --json
+```
+
+## Rules
+- Method is **rhumb line** (constant true course) on a spherical Earth, 1 NM = 1 arcminute of latitude.
+- Set is the true direction from the DR position to the observed fix; drift = offset NM / hours.
+- Rejects negative or non-finite inputs and tracks that cross a pole.
