@@ -39,6 +39,10 @@ No `pip install`, no API keys, no runtime dependencies beyond Python 3.10+.
 | [`ais-cpa-tcpa`](skills/ais-cpa-tcpa/SKILL.md) | Exact Closest Point of Approach (NM), Time to CPA (min), true/relative bearing, closing/opening state, CRITICAL/WARNING/MONITOR/CLEAR classification | `cpa.py` |
 | [`nmea-signalk-debug`](skills/nmea-signalk-debug/SKILL.md) | NMEA 0183 XOR checksum validator + RMC/MWV/HDT/DBT decoder + NMEA 2000 PGN lookup with SignalK path mapping | `nmea_debug.py` |
 | [`radar-thermal-horizon`](skills/radar-thermal-horizon/SKILL.md) | Geometric optical/thermal horizon and 4/3-Earth radar/VHF horizon in NM & km for mast-mounted sensors | `horizon.py` |
+| [`tide-rule-of-twelfths`](skills/tide-rule-of-twelfths/SKILL.md) | Tide height at any time between low and high water by rule of twelfths (interpolated, any duration) | `tide.py` |
+| [`dead-reckoning-fix`](skills/dead-reckoning-fix/SKILL.md) | Rhumb-line DR position from course/speed/time, set & drift from an observed fix | `dr.py` |
+| [`fuel-range-endurance`](skills/fuel-range-endurance/SKILL.md) | Range and endurance with one-third (or custom) reserve; L / US gal / imp gal | `fuel.py` |
+| [`distance-off-dip`](skills/distance-off-dip/SKILL.md) | Distance off by vertical sextant angle and dip of the horizon (1.76·√h′) | `dist_off.py` |
 
 ---
 

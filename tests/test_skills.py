@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import subprocess
 import sys
 import unittest
@@ -27,9 +28,46 @@ anchorage = load_module('skills/anchorage-scope-swing/scripts/anchorage.py', 'an
 cpa = load_module('skills/ais-cpa-tcpa/scripts/cpa.py', 'cpa')
 nmea_debug = load_module('skills/nmea-signalk-debug/scripts/nmea_debug.py', 'nmea_debug')
 horizon = load_module('skills/radar-thermal-horizon/scripts/horizon.py', 'horizon')
+tide = load_module('skills/tide-rule-of-twelfths/scripts/tide.py', 'tide')
+dr = load_module('skills/dead-reckoning-fix/scripts/dr.py', 'dr')
+fuel = load_module('skills/fuel-range-endurance/scripts/fuel.py', 'fuel')
+dist_off = load_module('skills/distance-off-dip/scripts/dist_off.py', 'dist_off')
+
+NAN, INF = float('nan'), float('inf')
 
 
 class TestSkillMetadata(unittest.TestCase):
+    def test_every_script_runs_help_and_name_matches_dir(self) -> None:
+        for sdir in sorted(SKILLS_DIR.iterdir()):
+            if not sdir.is_dir():
+                continue
+            for script in (sdir / 'scripts').glob('*.py'):
+                r = subprocess.run([sys.executable, str(script), '--help'], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f'{script} --help failed: {r.stderr}')
+            fm = (sdir / 'SKILL.md').read_text(encoding='utf-8').split('---\n', 2)[1]
+            fields = {}
+            for line in fm.splitlines():
+                if ':' in line and not line.startswith((' ', '\t')):
+                    k, v = line.split(':', 1)
+                    fields[k.strip()] = v.strip()
+            self.assertEqual(fields.get('name'), sdir.name)
+
+    def test_dr_set_never_360(self) -> None:
+        r = subprocess.run([sys.executable, str(ROOT / 'skills/dead-reckoning-fix/scripts/dr.py'), '--lat', '43.5', '--lon', '16.4',
+                            '--course-deg', '0', '--speed-kt', '6', '--hours', '10', '--obs-lat', '44.55', '--obs-lon', '16.4', '--json'],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)['set_deg'], 0.0)
+
+    def test_dist_off_tiny_angle_clean_error(self) -> None:
+        d = load_module('skills/distance-off-dip/scripts/dist_off.py', 'dist_off_tiny')
+        with self.assertRaises(ValueError):
+            d.distance_off(1.0, 5e-324)
+        r = subprocess.run([sys.executable, str(ROOT / 'skills/distance-off-dip/scripts/dist_off.py'), '--object-height-m', '1',
+                            '--vertical-angle-deg', '5e-324'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn('Traceback', r.stderr)
+
     def test_all_skills_have_valid_frontmatter_and_scripts(self) -> None:
         skill_dirs = sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir())
         self.assertGreaterEqual(len(skill_dirs), 6)
@@ -164,6 +202,134 @@ class TestHorizon(unittest.TestCase):
         self.assertEqual(res['optical_thermal_horizon_nm'], 4.15)
         self.assertEqual(res['radar_vhf_horizon_nm'], 4.46)
         self.assertGreater(res['radar_vhf_horizon_nm'], res['optical_thermal_horizon_nm'])
+
+
+class TestTideRuleOfTwelfths(unittest.TestCase):
+    def test_known_answers(self) -> None:
+        self.assertEqual(tide.tide_height(0.5, 3.5, 6, 3, True)['height_m'], 2.0)
+        self.assertEqual(tide.tide_height(0.5, 3.5, 6, 1, True)['height_m'], 0.75)
+        self.assertEqual(tide.tide_height(0.5, 3.5, 6, 3, False)['height_m'], 2.0)
+        self.assertEqual(tide.tide_height(0.5, 3.5, 6, 0, False)['height_m'], 3.5)
+        self.assertEqual(tide.tide_height(0.5, 3.5, 6, 6, True)['height_m'], 3.5)
+        self.assertAlmostEqual(tide.tide_height(0.0, 12.0, 6, 1.5, True)['height_m'], 2.0)  # 2/12 of 12 m
+        self.assertEqual(tide.tide_height(0.0, 12.0, 12, 6, True)['fraction_of_range'], 0.5)  # scaled duration
+
+    def test_invalid(self) -> None:
+        for args in [(0, 3, 6, -1, True), (0, 3, 6, 7, True), (3, 0, 6, 1, True), (0, 3, 0, 0, True),
+                     (0, 3, 6, NAN, True), (0, INF, 6, 1, True)]:
+            with self.assertRaises(ValueError):
+                tide.tide_height(*args)
+
+
+class TestDeadReckoning(unittest.TestCase):
+    def test_north_60nm_is_one_degree(self) -> None:
+        res = dr.dead_reckon(43.0, 16.0, 0, 6, 10)
+        self.assertAlmostEqual(res['dr_lat'], 44.0, places=3)
+        self.assertAlmostEqual(res['dr_lon'], 16.0, places=5)
+
+    def test_east_on_parallel(self) -> None:
+        lat, lon = dr.rhumb_destination(60.0, 0.0, 90, 60)
+        self.assertAlmostEqual(lat, 60.0, places=5)
+        self.assertAlmostEqual(lon, 2.0, places=3)  # 60 NM / cos(60) = 120' = 2 deg
+
+    def test_set_and_drift(self) -> None:
+        res = dr.dead_reckon(43.0, 16.0, 0, 6, 10, 44.0, 16.0 + 0.5 / 60 / math.cos(math.radians(44.0)))
+        self.assertAlmostEqual(res['set_deg'], 90.0, delta=0.2)
+        self.assertAlmostEqual(res['offset_nm'], 0.5, delta=0.01)
+        self.assertAlmostEqual(res['drift_kt'], 0.05, delta=0.002)
+
+    def test_round_trip_and_wrap(self) -> None:
+        lat, lon = dr.rhumb_destination(10.0, 179.5, 80, 120)
+        self.assertTrue(-180 <= lon <= 180)
+        brg, dist = dr.rhumb_inverse(10.0, 179.5, lat, lon)
+        self.assertAlmostEqual(dist, 120, delta=0.01)
+        self.assertAlmostEqual(brg, 80, delta=0.01)
+
+    def test_invalid(self) -> None:
+        for args in [(43, 16, 0, -1, 1), (43, 16, 0, 5, -1), (43, 16, NAN, 5, 1), (95, 16, 0, 5, 1), (43, 16, 0, INF, 1),
+                     (89.9, 16, 0, 60, 1)]:
+            with self.assertRaises(ValueError, msg=str(args)):
+                dr.dead_reckon(*args)
+        with self.assertRaises(ValueError):
+            dr.dead_reckon(43, 16, 0, 5, 1, obs_lat=43.1)
+        with self.assertRaises(ValueError):
+            dr.dead_reckon(43, 16, 0, 5, 0, 43.1, 16.0)
+
+
+class TestFuelRange(unittest.TestCase):
+    def test_known_answers(self) -> None:
+        res = fuel.fuel_plan(100, 10, 6)
+        self.assertEqual(res['range_total_nm'], 60.0)
+        self.assertEqual(res['range_usable_nm'], 40.0)
+        self.assertEqual(res['endurance_total_h'], 10.0)
+        self.assertEqual(res['consumption_per_nm'], 1.6667)
+        self.assertAlmostEqual(fuel.fuel_plan(10, 1, 5, 'usgal')['fuel_litres'], 37.854, places=3)
+        self.assertEqual(fuel.fuel_plan(100, 10, 0)['range_total_nm'], 0.0)
+        self.assertIsNone(fuel.fuel_plan(100, 10, 0)['consumption_per_nm'])
+
+    def test_invalid(self) -> None:
+        for args in [(100, 0, 6), (100, -1, 6), (-1, 10, 6), (100, 10, -1), (NAN, 10, 6), (100, INF, 6)]:
+            with self.assertRaises(ValueError):
+                fuel.fuel_plan(*args)
+        with self.assertRaises(ValueError):
+            fuel.fuel_plan(100, 10, 6, reserve_fraction=1.0)
+        with self.assertRaises(ValueError):
+            fuel.fuel_plan(100, 10, 6, unit='bbl')
+
+
+class TestFiniteOutputs(unittest.TestCase):
+    def test_extreme_finite_inputs_rejected(self) -> None:
+        for args in [(1e300, 1e-300, 6), (1e308, 1, 6, 'impgal'), (100, 10, 1e-320)]:
+            with self.assertRaises(ValueError, msg=str(args)):
+                fuel.fuel_plan(*args)
+        with self.assertRaises(ValueError):
+            dist_off.distance_off(1e308, 1e-300)
+        with self.assertRaises(ValueError):
+            tide.tide_height(-1e308, 1e308, 6, 3, True)
+
+    def test_cli_never_prints_infinity(self) -> None:
+        proc = subprocess.run([sys.executable, str(SKILLS_DIR / 'fuel-range-endurance/scripts/fuel.py'), '--fuel', '1e300',
+                               '--burn-per-h', '1e-300', '--speed-kt', '6', '--json'], capture_output=True, text=True, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn('Infinity', proc.stdout)
+
+    def test_dr_long_track_set_drift_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            dr.dead_reckon(-77.11, 169.10, -634.37, 2909.4, 1, -70.0, 10.0)
+        # without an observed fix the long track is still computed
+        self.assertTrue(-180 <= dr.dead_reckon(0, 0, 90, 10800, 1)['dr_lon'] <= 180)
+
+
+class TestDistanceOffDip(unittest.TestCase):
+    def test_known_answers(self) -> None:
+        self.assertAlmostEqual(dist_off.dip_arcmin(4), 3.52)
+        self.assertEqual(dist_off.dip_arcmin(0), 0.0)
+        # 45 degrees: distance equals height
+        self.assertAlmostEqual(dist_off.distance_off(1852, 45), 1.0, places=6)
+        self.assertAlmostEqual(dist_off.compute(30, 1.0, 4)['distance_off_nm'], 0.928, places=3)
+
+    def test_invalid(self) -> None:
+        for fn, args in [(dist_off.dip_arcmin, (-1,)), (dist_off.dip_arcmin, (NAN,)), (dist_off.distance_off, (0, 5)),
+                         (dist_off.distance_off, (30, 0)), (dist_off.distance_off, (30, 90)), (dist_off.distance_off, (30, INF))]:
+            with self.assertRaises(ValueError):
+                fn(*args)
+
+
+class TestJsonCli(unittest.TestCase):
+    def test_new_skills_emit_valid_json(self) -> None:
+        cmds = [
+            ['tide-rule-of-twelfths/scripts/tide.py', '--low-water-m', '0.5', '--high-water-m', '3.5', '--elapsed-h', '3'],
+            ['dead-reckoning-fix/scripts/dr.py', '--lat', '43', '--lon', '16', '--course-deg', '0', '--speed-kt', '6', '--hours', '10'],
+            ['fuel-range-endurance/scripts/fuel.py', '--fuel', '100', '--burn-per-h', '10', '--speed-kt', '6'],
+            ['distance-off-dip/scripts/dist_off.py', '--object-height-m', '30', '--vertical-angle-deg', '1'],
+        ]
+        for c in cmds:
+            proc = subprocess.run([sys.executable, str(SKILLS_DIR / c[0]), *c[1:], '--json'], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIsInstance(json.loads(proc.stdout), dict)
+        bad = subprocess.run([sys.executable, str(SKILLS_DIR / cmds[2][0]), '--fuel', '1', '--burn-per-h', '0', '--speed-kt', '5'],
+                             capture_output=True, text=True, check=False)
+        self.assertNotEqual(bad.returncode, 0)
 
 
 if __name__ == '__main__':
