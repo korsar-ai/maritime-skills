@@ -35,13 +35,17 @@ def tide_height(low_m: float, high_m: float, duration_h: float, elapsed_h: float
     done = twelfths / 12.0
     rng = high_m - low_m
     height = low_m + rng * (done if rising else 1.0 - done)
-    return {
+    res = {
         'direction': 'rising' if rising else 'falling',
         'range_m': round(rng, 3),
         'fraction_of_range': round(done, 4),
         'height_m': round(height, 3),
         'note': 'Rule of twelfths is an approximation; use published tidal curves for critical clearances.',
     }
+    for k in ('range_m', 'fraction_of_range', 'height_m'):
+        if not math.isfinite(res[k]):
+            raise ValueError(f'result {k} is not finite; inputs out of range')
+    return res
 
 
 def main() -> None:

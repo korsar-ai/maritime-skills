@@ -13,7 +13,7 @@ Provide an open-source, zero-dependency catalog of Agent Skills (`SKILL.md` + Py
 
 ## Skills catalog
 
-10 skills (the scoring cap): adriatic-weather-passage, colregs-verifier, anchorage-scope-swing, ais-cpa-tcpa, nmea-signalk-debug, radar-thermal-horizon, tide-rule-of-twelfths (rule of twelfths, interpolated), dead-reckoning-fix (rhumb-line DR, set and drift), fuel-range-endurance (reserve fraction default 1/3), distance-off-dip (vertical angle, dip = 1.76·√h arcmin). New calculators reject negative, zero-where-meaningless and non-finite (NaN/inf) input with a non-zero exit, and `tests/` enforces that each skill script is loaded by the test suite and that its `name:` matches its directory exactly.
+10 skills (the scoring cap): adriatic-weather-passage, colregs-verifier, anchorage-scope-swing, ais-cpa-tcpa, nmea-signalk-debug, radar-thermal-horizon, tide-rule-of-twelfths (rule of twelfths, interpolated), dead-reckoning-fix (rhumb-line DR, set and drift), fuel-range-endurance (reserve fraction default 1/3), distance-off-dip (vertical angle, dip = 1.76·√h arcmin). New calculators reject negative, zero-where-meaningless and non-finite (NaN/inf) input with a non-zero exit; finite inputs whose result overflows to a non-finite value are rejected too (never `Infinity` in JSON); `dead-reckoning-fix` rejects set/drift when the DR track spans 180° of longitude or more (the inverse takes the shorter way round); and `tests/` enforces that each skill script is loaded by the test suite and that its `name:` matches its directory exactly.
 
 ## Quality & Growth Metric (`maritime_skills_score`)
 

@@ -24,7 +24,7 @@ def fuel_plan(fuel: float, burn_per_h: float, speed_kt: float, unit: str = 'l', 
         raise ValueError('reserve fraction must be in [0, 1)')
     total_h = fuel / burn_per_h
     usable_h = total_h * (1 - reserve_fraction)
-    return {
+    res = {
         'fuel_litres': round(fuel * UNITS_TO_L[unit], 3),
         'endurance_total_h': round(total_h, 3),
         'endurance_usable_h': round(usable_h, 3),
@@ -33,6 +33,10 @@ def fuel_plan(fuel: float, burn_per_h: float, speed_kt: float, unit: str = 'l', 
         'consumption_per_nm': round(burn_per_h / speed_kt, 4) if speed_kt > 0 else None,
         'reserve_fraction': reserve_fraction,
     }
+    for k, v in res.items():
+        if v is not None and not math.isfinite(v):
+            raise ValueError(f'result {k} is not finite; inputs out of range')
+    return res
 
 
 def main() -> None:

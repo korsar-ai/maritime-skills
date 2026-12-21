@@ -261,6 +261,29 @@ class TestFuelRange(unittest.TestCase):
             fuel.fuel_plan(100, 10, 6, unit='bbl')
 
 
+class TestFiniteOutputs(unittest.TestCase):
+    def test_extreme_finite_inputs_rejected(self) -> None:
+        for args in [(1e300, 1e-300, 6), (1e308, 1, 6, 'impgal'), (100, 10, 1e-320)]:
+            with self.assertRaises(ValueError, msg=str(args)):
+                fuel.fuel_plan(*args)
+        with self.assertRaises(ValueError):
+            dist_off.distance_off(1e308, 1e-300)
+        with self.assertRaises(ValueError):
+            tide.tide_height(-1e308, 1e308, 6, 3, True)
+
+    def test_cli_never_prints_infinity(self) -> None:
+        proc = subprocess.run([sys.executable, str(SKILLS_DIR / 'fuel-range-endurance/scripts/fuel.py'), '--fuel', '1e300',
+                               '--burn-per-h', '1e-300', '--speed-kt', '6', '--json'], capture_output=True, text=True, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn('Infinity', proc.stdout)
+
+    def test_dr_long_track_set_drift_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            dr.dead_reckon(-77.11, 169.10, -634.37, 2909.4, 1, -70.0, 10.0)
+        # without an observed fix the long track is still computed
+        self.assertTrue(-180 <= dr.dead_reckon(0, 0, 90, 10800, 1)['dr_lon'] <= 180)
+
+
 class TestDistanceOffDip(unittest.TestCase):
     def test_known_answers(self) -> None:
         self.assertAlmostEqual(dist_off.dip_arcmin(4), 3.52)

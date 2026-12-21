@@ -24,7 +24,10 @@ def distance_off(object_height_m: float, vertical_angle_deg: float) -> float:
         raise ValueError('object height must be positive')
     if not 0 < vertical_angle_deg < 90:
         raise ValueError('vertical angle must be between 0 and 90 degrees')
-    return object_height_m / math.tan(math.radians(vertical_angle_deg)) / M_PER_NM
+    d = object_height_m / math.tan(math.radians(vertical_angle_deg)) / M_PER_NM
+    if not math.isfinite(d):
+        raise ValueError('result is not finite; inputs out of range')
+    return d
 
 
 def compute(object_height_m: float, vertical_angle_deg: float, eye_height_m: float = 0.0) -> dict[str, Any]:

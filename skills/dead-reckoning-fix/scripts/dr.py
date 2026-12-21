@@ -27,6 +27,11 @@ def _wrap_lon(lon: float) -> float:
 
 
 def rhumb_destination(lat: float, lon: float, course_deg: float, dist_nm: float) -> tuple[float, float]:
+    return _destination(lat, lon, course_deg, dist_nm)[:2]
+
+
+def _destination(lat: float, lon: float, course_deg: float, dist_nm: float) -> tuple[float, float, float]:
+    """Return (lat, wrapped lon, unwrapped longitude change in degrees)."""
     _check_pos(lat, lon)
     _finite(course=course_deg, dist=dist_nm)
     if dist_nm < 0:
@@ -44,7 +49,10 @@ def rhumb_destination(lat: float, lon: float, course_deg: float, dist_nm: float)
     else:
         q = math.cos(phi1)
     dlon = d * math.sin(th) / q
-    return math.degrees(phi2), _wrap_lon(lon + math.degrees(dlon))
+    dlon_deg = math.degrees(dlon)
+    if not (math.isfinite(dlon_deg) and math.isfinite(phi2)):
+        raise ValueError('result is not finite; inputs out of range')
+    return math.degrees(phi2), _wrap_lon(lon + dlon_deg), dlon_deg
 
 
 def rhumb_inverse(lat1: float, lon1: float, lat2: float, lon2: float) -> tuple[float, float]:
@@ -71,7 +79,7 @@ def dead_reckon(lat: float, lon: float, course_deg: float, speed_kt: float, hour
     if speed_kt < 0 or hours < 0:
         raise ValueError('speed and hours must be non-negative')
     dist = speed_kt * hours
-    dr_lat, dr_lon = rhumb_destination(lat, lon, course_deg, dist)
+    dr_lat, dr_lon, track_dlon = _destination(lat, lon, course_deg, dist)
     res: dict[str, Any] = {
         'method': 'rhumb-line',
         'distance_nm': round(dist, 3),
@@ -83,10 +91,15 @@ def dead_reckon(lat: float, lon: float, course_deg: float, speed_kt: float, hour
     if obs_lat is not None and obs_lon is not None:
         if hours <= 0:
             raise ValueError('hours must be positive to compute drift')
+        if abs(track_dlon) >= 180.0:
+            raise ValueError('set and drift unsupported when the DR track spans 180 degrees of longitude or more')
         set_deg, off_nm = rhumb_inverse(dr_lat, dr_lon, obs_lat, obs_lon)
         res['set_deg'] = round(set_deg, 1) if off_nm > 1e-9 else 0.0
         res['offset_nm'] = round(off_nm, 3)
         res['drift_kt'] = round(off_nm / hours, 3)
+    for k, v in res.items():
+        if isinstance(v, float) and not math.isfinite(v):
+            raise ValueError(f'result {k} is not finite; inputs out of range')
     return res
 
 
