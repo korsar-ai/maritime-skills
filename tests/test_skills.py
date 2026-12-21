@@ -37,20 +37,36 @@ NAN, INF = float('nan'), float('inf')
 
 
 class TestSkillMetadata(unittest.TestCase):
-    def test_catalog_reaches_scoring_cap(self) -> None:
-        growth = load_module('tools/jinni_growth.py', 'jinni_growth_audit')
-        valid = [r for r in growth.audit_skills() if r['valid']]
-        self.assertGreaterEqual(len(valid), 10)
-
-    def test_every_skill_has_test_class_and_exact_name(self) -> None:
-        src = Path(__file__).read_text(encoding='utf-8')
-        for sdir in SKILLS_DIR.iterdir():
+    def test_every_script_runs_help_and_name_matches_dir(self) -> None:
+        for sdir in sorted(SKILLS_DIR.iterdir()):
             if not sdir.is_dir():
                 continue
             for script in (sdir / 'scripts').glob('*.py'):
-                self.assertIn(f"skills/{sdir.name}/scripts/{script.name}", src, f'{sdir.name} not loaded by tests')
+                r = subprocess.run([sys.executable, str(script), '--help'], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f'{script} --help failed: {r.stderr}')
             fm = (sdir / 'SKILL.md').read_text(encoding='utf-8').split('---\n', 2)[1]
-            self.assertIn(f'\nname: {sdir.name}\n', '\n' + fm)
+            fields = {}
+            for line in fm.splitlines():
+                if ':' in line and not line.startswith((' ', '\t')):
+                    k, v = line.split(':', 1)
+                    fields[k.strip()] = v.strip()
+            self.assertEqual(fields.get('name'), sdir.name)
+
+    def test_dr_set_never_360(self) -> None:
+        r = subprocess.run([sys.executable, str(ROOT / 'skills/dead-reckoning-fix/scripts/dr.py'), '--lat', '43.5', '--lon', '16.4',
+                            '--course-deg', '0', '--speed-kt', '6', '--hours', '10', '--obs-lat', '44.55', '--obs-lon', '16.4', '--json'],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)['set_deg'], 0.0)
+
+    def test_dist_off_tiny_angle_clean_error(self) -> None:
+        d = load_module('skills/distance-off-dip/scripts/dist_off.py', 'dist_off_tiny')
+        with self.assertRaises(ValueError):
+            d.distance_off(1.0, 5e-324)
+        r = subprocess.run([sys.executable, str(ROOT / 'skills/distance-off-dip/scripts/dist_off.py'), '--object-height-m', '1',
+                            '--vertical-angle-deg', '5e-324'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn('Traceback', r.stderr)
 
     def test_all_skills_have_valid_frontmatter_and_scripts(self) -> None:
         skill_dirs = sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir())

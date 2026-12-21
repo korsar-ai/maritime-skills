@@ -94,7 +94,7 @@ def dead_reckon(lat: float, lon: float, course_deg: float, speed_kt: float, hour
         if abs(track_dlon) >= 180.0:
             raise ValueError('set and drift unsupported when the DR track spans 180 degrees of longitude or more')
         set_deg, off_nm = rhumb_inverse(dr_lat, dr_lon, obs_lat, obs_lon)
-        res['set_deg'] = round(set_deg, 1) if off_nm > 1e-9 else 0.0
+        res['set_deg'] = round(set_deg, 1) % 360.0 if off_nm > 1e-9 else 0.0
         res['offset_nm'] = round(off_nm, 3)
         res['drift_kt'] = round(off_nm / hours, 3)
     for k, v in res.items():
