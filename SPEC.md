@@ -1,8 +1,10 @@
 # SPEC — `korsar-ai/maritime-skills`
 
-## Purpose
+## Purpose & Product-First Principle
 
 Provide an open-source, zero-dependency catalog of Agent Skills (`SKILL.md` + Python 3 stdlib CLI tools) for maritime navigation, safety verification, weather passage briefs, and marine bus debugging.
+
+Growth is **product-first**: earn stars, forks, and usage by making every skill immediately useful, accurate, and effortless to run in one command — showcase ease of use and concrete real-world results rather than marketing fluff.
 
 ## Structure
 
@@ -13,19 +15,22 @@ Provide an open-source, zero-dependency catalog of Agent Skills (`SKILL.md` + Py
 
 ## Skills catalog
 
-10 skills (the scoring cap): adriatic-weather-passage, colregs-verifier, anchorage-scope-swing, ais-cpa-tcpa, nmea-signalk-debug, radar-thermal-horizon, tide-rule-of-twelfths (rule of twelfths, interpolated), dead-reckoning-fix (rhumb-line DR, set and drift), fuel-range-endurance (reserve fraction default 1/3), distance-off-dip (vertical angle, dip = 1.76·√h arcmin). New calculators reject negative, zero-where-meaningless and non-finite (NaN/inf) input with a non-zero exit; finite inputs whose result overflows to a non-finite value are rejected too (never `Infinity` in JSON); `dead-reckoning-fix` rejects set/drift when the DR track spans 180° of longitude or more (the inverse takes the shorter way round); `dead-reckoning-fix` reports set in [0, 360) (never 360.0); `distance-off-dip` rejects angles so small the tangent underflows to zero; and `tests/` enforces that every skill script runs `--help` successfully and that the parsed frontmatter `name:` equals its directory.
+10+ verified skills covering Adriatic weather passage briefs, COLREGs verification, anchorage scope & swing clearance, AIS CPA/TCPA, NMEA 2000/Signal K decoding, radar/thermal horizon, tide rule of twelfths, dead reckoning, fuel endurance, and vertical-angle distance off. All calculators reject invalid or non-finite inputs cleanly, emit finite JSON, and enforce frontmatter `name:` matching their directory.
 
 ## Safety rules
 
 Invalid input gets no verdict: the CLI exits 2 with a message and prints no result. What counts as invalid:
 
-- `adriatic-weather-passage`: only one of `--lat`/`--lon`; `--place` together with coordinates; a position outside [-90, 90] × [-180, 180] or non-finite; `--hours` outside 1..120; a network failure; or a forecast that lacks any hour of the window for wind speed, gusts, direction, wave height or period (empty, null, short, negative or non-finite). Missing data is never read as calm.
+- `adriatic-weather-passage`: only one of `--lat`/`--lon`; `--place` together with coordinates; a position outside [-90, 90] × [-180, 180] or non-finite; `--hours` outside 1..120; a network failure, including a truncated or malformed HTTP response; or a forecast that lacks any hour of the window for wind speed, gusts, direction, wave height or period (empty, null, short, negative or non-finite). Missing data is never read as calm.
 - `anchorage-scope-swing`: non-finite input or results, zero or negative depth and LOA, negative wind or hazard distance. A missing hazard distance is allowed; negative bow height and tide rise count as zero.
 - `colregs-verifier`: a non-finite relative bearing, also with `--signal`.
 - `ais-cpa-tcpa`: latitude outside [-90, 90], longitude outside [-180, 180], SOG outside [0, 102.3), COG outside [0, 360), or any non-finite value. This excludes the AIS "not available" values.
 - `nmea-signalk-debug`: no `$`/`!` or address field, non-ASCII text, a truncated RMC, MWV, HDT or DBT sentence, a malformed, non-finite or out-of-range decoded field, an unknown PGN, or both `--nmea` and `--pgn`. A wrong checksum is not an error: it is the result (`checksum_valid: false`).
 - `radar-thermal-horizon`: non-finite or negative heights.
-- `dead-reckoning-fix`: as described under the skills catalog, plus a DR latitude that rounds to ±90 at 5 decimals (within about 0.6 m of a pole), so every reported `dr_lat` is inside (-90, 90).
+- `dead-reckoning-fix`: non-finite input or results, latitude outside (-90, 90), longitude outside [-180, 180], negative speed or hours, only one observed coordinate, or a track that passes a pole. A DR latitude that rounds to ±90 at 5 decimals (within about 0.6 m of a pole) is rejected too, so every reported `dr_lat` is inside (-90, 90). Set and drift are rejected for zero hours, or when the DR track spans 180° of longitude or more (the inverse takes the shorter way round). `set_deg` is in [0, 360), never 360.0.
+- `tide-rule-of-twelfths`: non-finite input or results, a duration of zero or less, high water below low water, or elapsed time outside 0..duration.
+- `fuel-range-endurance`: non-finite input or results, negative fuel or speed, a burn rate of zero or less, or a reserve fraction outside [0, 1) (default 1/3).
+- `distance-off-dip`: non-finite input or results, negative eye height, object height of zero or less, a vertical angle outside (0, 90), or an angle so small that the tangent underflows to zero.
 
 ## CPA classification
 
@@ -33,20 +38,18 @@ Invalid input gets no verdict: the CLI exits 2 with a message and prints no resu
 
 ## Documented examples
 
-Every `python3 skills/...` command in a `bash` block of `README.md` or a `SKILL.md` runs successfully. A `text` block directly after a command is its exact output, except for the live weather brief. NMEA example sentences carry valid checksums. `tests/` enforces this; weather commands run there with the network stubbed. It also checks the CPA thresholds and the NMEA parser over every combination of a fixed input grid.
+Every `python3 skills/...` command in a `bash` block of `README.md` or a `SKILL.md` runs successfully. A `text` block directly after a command is its exact output, except for the live weather brief. NMEA example sentences carry valid checksums. `tests/` enforces this, and that every skill script runs `--help` successfully; weather commands run there with the network stubbed. It also checks the CPA thresholds and the NMEA parser over every combination of a fixed input grid.
 
 ## Development environment
 
 `flake.nix` (pinned by `flake.lock`) provides Python 3, GNU Make and CA certificates. `make prove` runs the unit tests and CLI smoke checks.
 
-## Quality & Growth Metric (`maritime_skills_score`)
+## Quality & Outcome-Weighted Growth Metric (`maritime_skills_score`, 0-100)
 
-`tools/jinni_growth.py` outputs a single finite float on the final line of stdout:
+`tools/jinni_growth.py` outputs a single finite float on the final line of stdout plus `__JINNI_METRICS__`:
 
-- `40` pts: full deterministic unit test suite passes
-- up to `30` pts: `3` pts per valid, tested skill (capped at 10 skills)
-- `15` pts: live HTTP health of ecosystem links (`https://map.korsar.ai`, `https://korsar.ai/sentinel`)
-- `15` pts: complete documentation (`README.md`, `SPEC.md`, `LICENSE`)
-- `+ 5 * stars + 10 * forks`: live GitHub adoption multiplier
+- **35 pts** product & catalog quality: passing deterministic tests (`10`), verified skills (`15`), live ecosystem links (`5`), complete docs (`5`).
+- **45 pts** real GitHub adoption & traffic (log-scaled): stars (`25`, target 100), forks + watchers (`10`, target 30), 14d views & clones (`10`, target 300).
+- **20 pts** ecosystem pull-through (log-scaled): `korsar.ai` 7d unique visitors via Umami (`10`, target 250) and `KorsarAi` Hugging Face downloads/likes (`10`, target 5,000).
 
-Daily iterations improve the score by adding verified maritime skills with tests, sharpening documentation/examples, fixing edge-case bugs, and validating ecosystem links.
+Daily iterations improve the product and adoption by making skills dramatically easier to install and run, showing clear concrete outputs, adding genuinely useful maritime capabilities, and fixing real edge cases.

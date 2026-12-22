@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import urllib.parse
@@ -156,7 +157,7 @@ def main() -> None:
 
     try:
         res = fetch_brief(name, lat, lon, hours=args.hours)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         p.error(f'no verdict: {e}')
     if args.json:
         print(json.dumps(res, indent=2))

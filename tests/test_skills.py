@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import importlib.util
 import io
 import itertools
@@ -541,6 +542,21 @@ class TestWeatherNoVerdict(unittest.TestCase):
         self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
         self.assertIn('offline', err.getvalue())
 
+    def test_truncated_or_garbled_response(self) -> None:
+        errors = (http.client.IncompleteRead(b'{', 99), http.client.BadStatusLine('garbage'), http.client.LineTooLong('header line'))
+        for error in errors:
+            for stage in ('urlopen', 'read'):
+                with self.subTest(error=type(error).__name__, stage=stage):
+                    response = mock.MagicMock()
+                    response.__enter__.return_value.read.side_effect = error
+                    stub = {'side_effect': error} if stage == 'urlopen' else {'return_value': response}
+                    with mock.patch.object(passage_brief.urllib.request, 'urlopen', **stub), \
+                            mock.patch.object(sys, 'argv', ['passage_brief.py']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                            contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+                        passage_brief.main()
+                    self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
+                    self.assertIn('no verdict', err.getvalue())
+
 
 class TestCpaRanges(unittest.TestCase):
     CPA = TestInvalidInputRejected.CPA
@@ -655,6 +671,26 @@ class TestExhaustive(unittest.TestCase):
                     except ValueError:
                         continue
                     json.dumps(res, allow_nan=False)
+
+
+class TestGrowthScoring(unittest.TestCase):
+    def test_score_requires_real_github_and_ecosystem_traction(self) -> None:
+        tools_dir = str(SKILLS_DIR.parent / 'tools')
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import jinni_growth
+
+        links = {'https://korsar.ai': (True, 200), 'https://map.korsar.ai': (True, 200)}
+        zero_gh = {'stars': 0, 'forks': 0, 'watchers': 0, 'views_14d': 0, 'clones_14d': 0}
+        zero_eco = {'korsar_pv_7d': 0, 'korsar_uv_7d': 0, 'hf_downloads': 0, 'hf_likes': 0}
+        s0, _, gaps0 = jinni_growth.compute_growth_score(True, 20, 10, links, True, zero_gh, zero_eco)
+        self.assertLessEqual(s0, 35.0)
+        self.assertTrue(any('github stars gap' in g for g in gaps0))
+
+        grow_gh = {'stars': 40, 'forks': 8, 'watchers': 5, 'views_14d': 180, 'clones_14d': 30}
+        grow_eco = {'korsar_pv_7d': 120, 'korsar_uv_7d': 60, 'hf_downloads': 1500, 'hf_likes': 10}
+        s1, _, _ = jinni_growth.compute_growth_score(True, 20, 10, links, True, grow_gh, grow_eco)
+        self.assertGreater(s1, s0 + 35.0)
 
 
 if __name__ == '__main__':
