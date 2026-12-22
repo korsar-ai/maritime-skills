@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import math
 import re
@@ -355,6 +356,31 @@ def run_script(argv):
     return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=ROOT, check=False)
 
 
+def forecast(n=120, **override):
+    """A calm, complete stubbed Open-Meteo payload (serves as both the wind and the marine response)."""
+    values = {'wind_speed_10m': 8.0, 'wind_gusts_10m': 12.0, 'wind_direction_10m': 310.0, 'wave_height': 0.4, 'wave_period': 3.5}
+    return {'hourly': {**{k: [v] * n for k, v in values.items()}, **override}}
+
+
+def run_weather(argv, payload):
+    """Run the weather CLI in-process with the network stubbed; return (exit code, stdout, stderr, requested URLs)."""
+    urls, code = [], 0
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+
+    def urlopen(req, *a, **k):
+        urls.append(req.full_url)
+        return io.BytesIO(body)
+
+    path = str(SKILLS_DIR / 'adriatic-weather-passage/scripts/passage_brief.py')
+    with mock.patch('urllib.request.urlopen', side_effect=urlopen), mock.patch.object(sys, 'argv', [path, *argv]), \
+            contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+        try:
+            runpy.run_path(path, run_name='__main__')
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue(), err.getvalue(), urls
+
+
 class TestDocumentedCommands(unittest.TestCase):
     WEATHER = 'passage_brief.py'
 
@@ -383,11 +409,10 @@ class TestDocumentedCommands(unittest.TestCase):
         for doc, argv, _ in documented_commands():
             if not argv[0].endswith(self.WEATHER):
                 continue
-            with self.subTest(doc=doc, argv=argv), \
-                    mock.patch('urllib.request.urlopen', side_effect=lambda *a, **k: io.BytesIO(b'{"hourly": {}}')), \
-                    mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as out:
-                runpy.run_path(str(ROOT / argv[0]), run_name='__main__')
-                self.assertIn('map.korsar.ai', out.getvalue())
+            with self.subTest(doc=doc, argv=argv):
+                code, out, err, _ = run_weather(argv[1:], forecast())
+                self.assertEqual(code, 0, err)
+                self.assertIn('map.korsar.ai', out)
                 ran += 1
         self.assertGreaterEqual(ran, 1)
 
@@ -471,6 +496,165 @@ class TestInvalidInputRejected(unittest.TestCase):
                 with self.subTest(args=args), self.assertRaises(ValueError):
                     horizon.compute_horizon(*args)
             self.assert_clean_cli_error('skills/radar-thermal-horizon/scripts/horizon.py', f'--sensor-height-m={value}', '--json')
+
+
+class TestWeatherNoVerdict(unittest.TestCase):
+    def assert_no_verdict(self, argv, payload=None, fetched=True) -> None:
+        code, out, err, urls = run_weather(argv, forecast() if payload is None else payload)
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(out, '')
+        self.assertIn('error:', err)
+        if not fetched:
+            self.assertEqual(urls, [])
+
+    def test_bad_position_or_window(self) -> None:
+        for argv in (['--lat', '42.0'], ['--lon', '16.0'], ['--lat', 'nan', '--lon', 'nan'], ['--lat', 'inf', '--lon', '16'],
+                     ['--lat', '435', '--lon', '16'], ['--lat', '43', '--lon', '181'], ['--place', 'vis', '--lat', '42'],
+                     ['--place', 'vis', '--lat', '42', '--lon', '16'], ['--hours', '0'], ['--hours', '-5'], ['--hours', '121']):
+            with self.subTest(argv=argv):
+                self.assert_no_verdict(argv, fetched=False)
+
+    def test_custom_position_is_the_one_forecast(self) -> None:
+        code, out, err, urls = run_weather(['--lat', '42.0', '--lon', '17.5', '--json'], forecast())
+        self.assertEqual(code, 0, err)
+        self.assertEqual((json.loads(out)['lat'], json.loads(out)['lon']), (42.0, 17.5))
+        self.assertTrue(all('latitude=42.0000&longitude=17.5000' in u for u in urls))
+
+    def test_missing_or_broken_forecast(self) -> None:
+        payloads = {'empty': {'hourly': {}}, 'no hourly': {'error': True}, 'not json': b'<html>', 'list': [],
+                    'short': forecast(23)}
+        for key in forecast()['hourly']:
+            payloads[f'{key} empty'] = forecast(**{key: []})
+            payloads[f'{key} all null'] = forecast(**{key: [None] * 120})
+            payloads[f'{key} one gap'] = forecast(**{key: [1.0] * 5 + [None] + [1.0] * 114})
+            for bad in (NAN, INF, 'x'):
+                payloads[f'{key} {bad}'] = forecast(**{key: [bad] * 120})
+        for name, payload in payloads.items():
+            with self.subTest(name):
+                self.assert_no_verdict(['--place', 'split'], payload)
+
+    def test_network_failure(self) -> None:
+        with mock.patch.object(passage_brief.urllib.request, 'urlopen', side_effect=OSError('offline')), \
+                mock.patch.object(sys, 'argv', ['passage_brief.py']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+            passage_brief.main()
+        self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
+        self.assertIn('offline', err.getvalue())
+
+
+class TestCpaRanges(unittest.TestCase):
+    CPA = TestInvalidInputRejected.CPA
+
+    def test_out_of_range_rejected(self) -> None:
+        for who in ('own', 'tgt'):
+            for key, value in [('lat', 91.0), ('lat', -90.5), ('lat', 435.33), ('lon', 181.0), ('lon', -180.5),
+                               ('sog_kt', 102.3), ('sog_kt', -1.0), ('cog_deg', 360.0), ('cog_deg', -1.0)]:
+                with self.subTest(who=who, key=key, value=value), self.assertRaises(ValueError):
+                    cpa.compute_cpa_tcpa(**{**self.CPA, f'{who}_{key}': value})
+
+    def test_parallel_course_classified_by_distance(self) -> None:
+        # Same course and speed: range never changes, TCPA is 0, so CPA alone decides.
+        for offset_nm, risk in [(0.044, 'CRITICAL'), (0.4, 'WARNING'), (0.8, 'MONITOR'), (1.5, 'CLEAR')]:
+            for cog in (0.0, 90.0, 217.0):
+                with self.subTest(offset_nm=offset_nm, cog=cog):
+                    res = cpa.compute_cpa_tcpa(43.5, 16.4, 8, cog, 43.5 + offset_nm / 60, 16.4, 8, cog)
+                    self.assertEqual((res['risk'], res['tcpa_min'], res['closing']), (risk, 0.0, False))
+
+    def test_abeam_at_cpa_now(self) -> None:
+        # Same course, different speed, exactly abeam: TCPA 0 despite floating-point noise in either direction.
+        for cog, dlat, dlon in [(0.0, 0.0, 0.001), (90.0, 0.001, 0.0), (90.0, -0.001, 0.0), (180.0, 0.0, 0.001), (270.0, 0.001, 0.0)]:
+            for tgt_sog in (6.0, 10.0):
+                with self.subTest(cog=cog, dlat=dlat, tgt_sog=tgt_sog):
+                    res = cpa.compute_cpa_tcpa(43.5, 16.4, 8, cog, 43.5 + dlat, 16.4 + dlon, tgt_sog, cog)
+                    self.assertEqual((res['risk'], res['tcpa_min']), ('CRITICAL', 0.0))
+
+    def test_antimeridian(self) -> None:
+        for own_lon, tgt_lon in [(179.999, -179.999), (-179.999, 179.999)]:
+            res = cpa.compute_cpa_tcpa(0.0, own_lon, 0, 0, 0.0, tgt_lon, 0, 0)
+            self.assertEqual((res['range_nm'], res['risk']), (0.12, 'CRITICAL'))
+
+    def test_cli_labels_parallel_target_steady(self) -> None:
+        r = run_script(['skills/ais-cpa-tcpa/scripts/cpa.py', '--own-lat', '43.5', '--own-lon', '16.4', '--own-sog', '8',
+                        '--own-cog', '0', '--tgt-lat', '43.5', '--tgt-lon', '16.401', '--tgt-sog', '8', '--tgt-cog', '0'])
+        self.assertIn('CRITICAL (steady)', r.stdout)
+
+
+class TestNmeaInvalid(unittest.TestCase):
+    SCRIPT = 'skills/nmea-signalk-debug/scripts/nmea_debug.py'
+
+    @staticmethod
+    def sentence(body: str) -> str:
+        return f'${body}*{nmea_debug.nmea_checksum(body)}'
+
+    def test_malformed_rejected(self) -> None:
+        rmc = 'GPRMC,123519,A,4330.486,N,01626.412,E,7.4,142.0,171226,003.1,E'
+        bodies = ['', 'GPHDT', 'GPHDT,27x,T', 'GPHDT,nan,T', 'GPHDT,inf,T', 'GPHDT,361,T', 'GPDBT,1,f,-2,M',
+                  'IIMWV,400,R,10,N,A', 'IIMWV,40,X,10,N,A', 'IIMWV,40,R,-1,N,A', 'IIMWV,40,R,10,Z,A', 'GPRMC,123519,A',
+                  rmc.replace('4330.486', 'x.5'), rmc.replace('4330.486', '4375.000'), rmc.replace('4330.486', '9130.000'),
+                  rmc.replace(',N,', ',Q,'), rmc.replace('01626.412', '18100.000'), rmc.replace(',7.4,', ',-7.4,'),
+                  'GPTXT,é']
+        for s in ['GPHDT,274.07,T*03', *map(self.sentence, bodies)]:
+            with self.subTest(s), self.assertRaises(ValueError):
+                nmea_debug.parse_nmea0183(s)
+
+    def test_cli_clean_errors(self) -> None:
+        for argv in (['--nmea', 'GPHDT,274.07,T*03'], ['--nmea', '$GPHDT,27x,T*00'], ['--nmea', '$GPHDT,nan,T*00'],
+                     ['--nmea', ''], ['--pgn', '1'], ['--pgn', '130306', '--nmea', '$GPHDT,1,T*00']):
+            with self.subTest(argv=argv):
+                r = run_script([self.SCRIPT, *argv])
+                self.assertEqual((r.returncode, r.stdout), (2, ''), r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+
+    def test_valid_sentences_still_decode(self) -> None:
+        for body in ('GPHDT,274.07,T', 'GPHDT,,T', 'IIMWV,40,T,10,M,V', 'GPRMC,123519,V,,,,,,,171226,,', 'SDDBT,,f,,M,,F',
+                     'PUBX,00,1', 'GPGGA,1'):
+            with self.subTest(body):
+                self.assertTrue(nmea_debug.parse_nmea0183(self.sentence(body))['checksum_valid'])
+
+
+class TestColregsSignalInput(unittest.TestCase):
+    def test_signal_lookup_still_validates_bearing(self) -> None:
+        r = run_script(['skills/colregs-verifier/scripts/colregs.py', '--signal', '1-short', '--relative-bearing', 'nan'])
+        self.assertEqual((r.returncode, r.stdout), (2, ''), r.stderr)
+
+
+class TestExhaustive(unittest.TestCase):
+    """Bounded machine checks of the SPEC invariants over every combination of a fixed grid."""
+
+    def test_cpa_risk_matches_documented_thresholds(self) -> None:
+        offsets = (-0.02, -0.007, -0.001, 0.0, 0.001, 0.007, 0.02)
+        courses = (0, 45, 90, 180, 270, 315)
+        checked = 0
+        for dlat, dlon, s1, c1, s2, c2 in itertools.product(offsets, offsets, (0, 8), courses, (0, 8, 14), courses):
+            r = cpa.compute_cpa_tcpa(43.5, 16.4, s1, c1, 43.5 + dlat, 16.4 + dlon, s2, c2)
+            d, t = r['cpa_nm'], r['tcpa_min']
+            # reported values are rounded: skip the few cases sitting on a threshold
+            if any(abs(d - x) <= 0.001 for x in (0.25, 0.5, 1.0)) or any(abs(t - x) <= 0.01 for x in (15.0, 30.0)):
+                continue
+            if t < 0 or d > 1.0:
+                want = 'CLEAR'
+            elif d <= 0.25 and t <= 15:
+                want = 'CRITICAL'
+            elif d <= 0.5 and t <= 30:
+                want = 'WARNING'
+            else:
+                want = 'MONITOR'
+            self.assertEqual(r['risk'], want, (dlat, dlon, s1, c1, s2, c2, r))
+            checked += 1
+        self.assertGreater(checked, 10000)
+
+    def test_nmea_parser_rejects_cleanly_or_emits_strict_json(self) -> None:
+        values = ('', 'A', 'N', 'E', '1', '-1', 'nan', 'inf', '1e999', '4330.5', '.', '999999')
+        for kind, n in (('HDT', 1), ('DBT', 3), ('MWV', 5), ('RMC', 9)):
+            for i, j in itertools.product(range(n), repeat=2):
+                for a, b in itertools.product(values, repeat=2):
+                    fields = [''] * n
+                    fields[i], fields[j] = a, b
+                    try:
+                        res = nmea_debug.parse_nmea0183(f'$GP{kind},' + ','.join(fields))
+                    except ValueError:
+                        continue
+                    json.dumps(res, allow_nan=False)
 
 
 if __name__ == '__main__':

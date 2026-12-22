@@ -111,7 +111,7 @@ make e2e         # CLI smoke run of the offline skills
 make prove       # both
 ```
 
-Run any skill from the repository root with `python3 skills/<skill>/scripts/<script>.py --help`.
+Run any skill from the repository root with `python3 skills/<skill>/scripts/<script>.py --help`. Invalid input or missing forecast data exits with status 2 and no verdict (see [SPEC.md](SPEC.md#safety-rules)).
 
 Pull requests adding verified maritime skills (e.g. tidal stream harmonics, IALA Region A/B buoyage & light characteristics, VHF DSC channel/MMSI lookup, polar VMG routing, celestial sight reduction) are welcome — every skill must include a `SKILL.md`, a zero-dependency CLI script, and deterministic unit tests in `tests/`.
 

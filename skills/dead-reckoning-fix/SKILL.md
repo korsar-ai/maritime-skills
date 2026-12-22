@@ -16,6 +16,6 @@ python3 skills/dead-reckoning-fix/scripts/dr.py --lat 43.5 --lon 16.4 --course-d
 ## Rules
 - Method is **rhumb line** (constant true course) on a spherical Earth, 1 NM = 1 arcminute of latitude.
 - Set is the true direction from the DR position to the observed fix; drift = offset NM / hours.
-- Rejects negative or non-finite inputs tracks that cross a pole, and DR positions that round to latitude ±90 at 5 decimals.
+- Rejects non-finite inputs, negative speed or hours, out-of-range positions, tracks that cross a pole, and DR positions that round to latitude ±90 at 5 decimals.
 - Rejects set and drift when the DR track spans 180° of longitude or more; the observed fix is compared by the shorter way round in longitude.
 - Set is always reported in [0, 360), never 360.0.

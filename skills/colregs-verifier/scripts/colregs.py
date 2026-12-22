@@ -127,6 +127,8 @@ def main() -> None:
     p.add_argument('--signal', choices=sorted(SIGNALS), help='Look up a COLREGs sound signal')
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
+    if args.relative_bearing is not None and not math.isfinite(args.relative_bearing):
+        p.error('relative_bearing must be finite')
 
     if args.signal:
         out = {'signal': args.signal, **SIGNALS[args.signal]}

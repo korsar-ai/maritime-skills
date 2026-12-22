@@ -7,6 +7,8 @@ description: Validate and decode raw NMEA 0183 sentences (RMC, MWV, HDT, DBT), l
 
 Use this skill to verify checksums, decode raw NMEA sentences, map NMEA 2000 PGNs to SignalK paths, and troubleshoot marine bus issues.
 
+A wrong checksum is reported as `checksum_valid: false`. A sentence that cannot be parsed (no `$`/`!`, truncated, non-numeric or out-of-range field) exits 2 with no result.
+
 ## Command
 
 ```bash
