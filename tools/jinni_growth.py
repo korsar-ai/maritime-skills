@@ -162,12 +162,12 @@ def compute_growth_score(tests_ok: bool, tests_ran: int, valid_skills: int, link
     if gh.get('stars', 0) < 100:
         gaps.append(
             f'github stars gap: stars={gh.get("stars", 0)} (target 100), forks={gh.get("forks", 0)} '
-            '— improve README developer hook, copy-paste Claude/MCP quickstart, runnable demos, GitHub topics/badges, and cross-links to korsar.ai & KorsarAi/maritime-sim-samples'
+            '— product-first: make the README and skills effortlessly usable in 10 seconds with one-command examples and real maritime outputs that earn stars organically'
         )
     if (gh.get('views_14d') or 0) + (gh.get('clones_14d') or 0) < 100:
         gaps.append(
             f'repo traffic gap: views_14d={gh.get("views_14d", 0)}, clones_14d={gh.get("clones_14d", 0)} '
-            '— add high-demand maritime skills (COLREG, AIS, NMEA 2000, weather routing, harbor docking) with clear search keywords and examples'
+            '— product-first: make each skill genuinely indispensable, dead-simple to run, and clearly demonstrated with concrete real-world outputs'
         )
     return score, breakdown, gaps
 
