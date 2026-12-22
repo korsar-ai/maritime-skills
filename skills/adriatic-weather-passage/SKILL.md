@@ -20,6 +20,7 @@ python3 skills/adriatic-weather-passage/scripts/passage_brief.py --lat 43.5081 -
 ```
 
 ## Output Rules
+- The brief covers from the current hour (UTC) to the first full hour at or after now + `--hours`.
 - Always report peak wind and gusts in **knots (kt)**, wave height in **meters (m)**, and period in **seconds (s)**.
 - Flag `NO-GO` if gusts ≥ 34 kt (gale / strong Bora) or significant wave height ≥ 2.5 m; `CAUTION` if gusts ≥ 22 kt, sustained wind ≥ 18 kt or wave height ≥ 1.25 m.
 - Exit status 2 means **no verdict** (bad position or `--hours` outside 1-120, network failure, or missing or incomplete forecast data). Never report it as `GO`.

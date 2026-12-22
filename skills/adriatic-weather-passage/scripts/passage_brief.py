@@ -7,7 +7,7 @@ import json
 import math
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 PLACES: dict[str, tuple[str, float, float]] = {
@@ -57,12 +57,25 @@ def fetch_json(url: str, timeout: int = 15) -> dict[str, Any]:
         return json.loads(resp.read().decode('utf-8'))
 
 
-def _series(hourly: dict[str, Any], key: str, hours: int) -> list[float]:
-    """The first `hours` values of a forecast series. A gap could hide a gale, so it is an error, not skipped."""
-    raw = (hourly.get(key) or [])[:hours]
-    if not raw or not all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in raw):
+def _window(now: datetime, hours: int) -> list[str]:
+    """Open-Meteo UTC time stamps from the current hour to the first full hour at or after now + `hours`."""
+    first = now.replace(minute=0, second=0, microsecond=0)
+    end = now + timedelta(hours=hours)
+    count = math.ceil((end - first) / timedelta(hours=1)) + 1
+    return [(first + timedelta(hours=i)).strftime('%Y-%m-%dT%H:%M') for i in range(count)]
+
+
+def _series(hourly: Any, key: str, window: list[str]) -> list[float]:
+    """The forecast values at the window's time stamps. A gap could hide a gale, so it is an error, not skipped."""
+    times = hourly.get('time') if isinstance(hourly, dict) else None
+    raw = hourly.get(key) if isinstance(times, list) else None
+    if not (isinstance(raw, list) and len(raw) == len(times)):
         raise ValueError(f'no complete forecast data for {key}')
-    return [float(x) for x in raw]
+    by_time = {time: x for time, x in zip(times, raw) if isinstance(time, str)}
+    values = [by_time.get(time) for time in window]
+    if not all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in values):
+        raise ValueError(f'no complete forecast data for {key} from {window[0]} to {window[-1]} UTC')
+    return [float(x) for x in values]
 
 
 def _check_request(lat: float, lon: float, hours: int) -> None:
@@ -72,16 +85,17 @@ def _check_request(lat: float, lon: float, hours: int) -> None:
         raise ValueError('hours must be within 1..120')
 
 
-def summarize_forecast(name: str, lat: float, lon: float, weather: dict[str, Any], marine: dict[str, Any], hours: int = 24) -> dict[str, Any]:
-    wh = weather.get('hourly') or {}
-    mh = marine.get('hourly') or {}
-    winds = _series(wh, 'wind_speed_10m', hours)
-    gusts = _series(wh, 'wind_gusts_10m', hours)
-    dirs = _series(wh, 'wind_direction_10m', hours)
-    waves = _series(mh, 'wave_height', hours)
-    periods = _series(mh, 'wave_period', hours)
-    if not len(winds) == len(gusts) == len(dirs) or len(waves) != len(periods):
-        raise ValueError('forecast series have different lengths')
+def summarize_forecast(name: str, lat: float, lon: float, weather: dict[str, Any], marine: dict[str, Any], hours: int = 24,
+                       now: datetime | None = None) -> dict[str, Any]:
+    now = now or datetime.now(timezone.utc)
+    window = _window(now, hours)
+    wh = weather.get('hourly')
+    mh = marine.get('hourly')
+    winds = _series(wh, 'wind_speed_10m', window)
+    gusts = _series(wh, 'wind_gusts_10m', window)
+    dirs = _series(wh, 'wind_direction_10m', window)
+    waves = _series(mh, 'wave_height', window)
+    periods = _series(mh, 'wave_period', window)
 
     max_wind = round(max(winds), 1)
     max_gust = round(max(gusts), 1)
@@ -96,7 +110,7 @@ def summarize_forecast(name: str, lat: float, lon: float, weather: dict[str, Any
         'lat': round(lat, 4),
         'lon': round(lon, 4),
         'window_hours': hours,
-        'generated_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'generated_utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'),
         'verdict': verdict,
         'advice': advice,
         'max_wind_kt': max_wind,
@@ -109,29 +123,25 @@ def summarize_forecast(name: str, lat: float, lon: float, weather: dict[str, Any
     }
 
 
-def fetch_brief(name: str, lat: float, lon: float, hours: int = 24, fetcher=fetch_json) -> dict[str, Any]:
+def fetch_brief(name: str, lat: float, lon: float, hours: int = 24, fetcher=fetch_json,
+                now: datetime | None = None) -> dict[str, Any]:
     _check_request(lat, lon, hours)
-    w_q = urllib.parse.urlencode({
+    now = now or datetime.now(timezone.utc)
+    # Relative to the current hour, not forecast_days (which starts at 00:00 UTC). The window needs up to
+    # hours + 2 values from the current hour; past_hours covers the hour rolling over before the API answers.
+    span = {
         'latitude': f'{lat:.4f}',
         'longitude': f'{lon:.4f}',
-        'hourly': 'wind_speed_10m,wind_gusts_10m,wind_direction_10m',
-        'wind_speed_unit': 'kn',
-        'forecast_days': max(1, math.ceil(hours / 24)),
-    })
-    m_q = urllib.parse.urlencode({
-        'latitude': f'{lat:.4f}',
-        'longitude': f'{lon:.4f}',
-        'hourly': 'wave_height,wave_period',
-        'forecast_days': max(1, math.ceil(hours / 24)),
-    })
+        'past_hours': 1,
+        'forecast_hours': hours + 2,
+    }
+    w_q = urllib.parse.urlencode({**span, 'hourly': 'wind_speed_10m,wind_gusts_10m,wind_direction_10m', 'wind_speed_unit': 'kn'})
+    m_q = urllib.parse.urlencode({**span, 'hourly': 'wave_height,wave_period'})
     weather = fetcher(f'https://api.open-meteo.com/v1/forecast?{w_q}')
     marine = fetcher(f'https://marine-api.open-meteo.com/v1/marine?{m_q}')
     if not (isinstance(weather, dict) and isinstance(marine, dict)):
         raise ValueError('unexpected forecast response')
-    for data, key in ((weather, 'wind_speed_10m'), (marine, 'wave_height')):
-        if len(_series(data.get('hourly') or {}, key, hours)) < hours:
-            raise ValueError(f'forecast is shorter than the requested {hours} h')
-    return summarize_forecast(name, lat, lon, weather, marine, hours=hours)
+    return summarize_forecast(name, lat, lon, weather, marine, hours=hours, now=now)
 
 
 def main() -> None:

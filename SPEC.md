@@ -21,7 +21,7 @@ Growth is **product-first**: earn stars, forks, and usage by making every skill 
 
 Invalid input gets no verdict: the CLI exits 2 with a message and prints no result. What counts as invalid:
 
-- `adriatic-weather-passage`: only one of `--lat`/`--lon`; `--place` together with coordinates; a position outside [-90, 90] × [-180, 180] or non-finite; `--hours` outside 1..120; a network failure, including a truncated or malformed HTTP response; or a forecast that lacks any hour of the window for wind speed, gusts, direction, wave height or period (empty, null, short, negative or non-finite). Missing data is never read as calm.
+- `adriatic-weather-passage`: only one of `--lat`/`--lon`; `--place` together with coordinates; a position outside [-90, 90] × [-180, 180] or non-finite; `--hours` outside 1..120; a network failure, including a truncated or malformed HTTP response; or a forecast that lacks any hour of the window (below) for wind speed, gusts, direction, wave height or period (empty, null, short, negative or non-finite). Missing data is never read as calm.
 - `anchorage-scope-swing`: non-finite input or results, zero or negative depth and LOA, negative wind or hazard distance. A missing hazard distance is allowed; negative bow height and tide rise count as zero.
 - `colregs-verifier`: a non-finite relative bearing, also with `--signal`.
 - `ais-cpa-tcpa`: latitude outside [-90, 90], longitude outside [-180, 180], SOG outside [0, 102.3), COG outside [0, 360), or any non-finite value. This excludes the AIS "not available" values.
@@ -31,6 +31,10 @@ Invalid input gets no verdict: the CLI exits 2 with a message and prints no resu
 - `tide-rule-of-twelfths`: non-finite input or results, a duration of zero or less, high water below low water, or elapsed time outside 0..duration.
 - `fuel-range-endurance`: non-finite input or results, negative fuel or speed, a burn rate of zero or less, or a reserve fraction outside [0, 1) (default 1/3).
 - `distance-off-dip`: non-finite input or results, negative eye height, object height of zero or less, a vertical angle outside (0, 90), or an angle so small that the tangent underflows to zero.
+
+## Weather window
+
+A brief for `--hours N` run at time T (UTC) covers every hourly forecast value from the current hour (T rounded down) to the first full hour at or after T + N. Values are selected by their time stamps, so hours already passed (before the current hour) and hours beyond the window never affect the verdict, and a series that does not contain the whole window gives no verdict. Both Open-Meteo requests ask for `past_hours=1` and `forecast_hours=N+2`, which covers the window even if the hour rolls over during the request. A computer clock that is wrong by more than that margin gives no verdict. `tests/` checks the window edges for every N in 1..120.
 
 ## CPA classification
 

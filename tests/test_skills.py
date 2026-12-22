@@ -14,6 +14,8 @@ import shlex
 import subprocess
 import sys
 import unittest
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -113,7 +115,10 @@ class TestAdriaticWeather(unittest.TestCase):
             }
         }
         marine = {'hourly': {'wave_height': [0.5, 1.8, 0.9], 'wave_period': [3.5, 5.2, 4.1]}}
-        res = passage_brief.summarize_forecast('Split Channel', 43.5081, 16.4402, weather, marine, hours=24)
+        now = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        for data in (weather, marine):
+            data['hourly'] = {'time': hour_stamps(now, 3), **data['hourly']}
+        res = passage_brief.summarize_forecast('Split Channel', 43.5081, 16.4402, weather, marine, hours=2, now=now)
         self.assertEqual(res['verdict'], 'NO-GO')
         self.assertEqual(res['max_gust_kt'], 38.0)
         self.assertIn('GALE Bora', res['wind_regime'])
@@ -357,10 +362,15 @@ def run_script(argv):
     return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=ROOT, check=False)
 
 
-def forecast(n=120, **override):
+def hour_stamps(first, n):
+    return [(first + timedelta(hours=i)).strftime('%Y-%m-%dT%H:%M') for i in range(n)]
+
+
+def forecast(n=123, **override):
     """A calm, complete stubbed Open-Meteo payload (serves as both the wind and the marine response)."""
     values = {'wind_speed_10m': 8.0, 'wind_gusts_10m': 12.0, 'wind_direction_10m': 310.0, 'wave_height': 0.4, 'wave_period': 3.5}
-    return {'hourly': {**{k: [v] * n for k, v in values.items()}, **override}}
+    first = datetime.now(timezone.utc) - timedelta(hours=1)
+    return {'hourly': {'time': hour_stamps(first.replace(minute=0), n), **{k: [v] * n for k, v in values.items()}, **override}}
 
 
 def run_weather(argv, payload):
@@ -523,13 +533,15 @@ class TestWeatherNoVerdict(unittest.TestCase):
 
     def test_missing_or_broken_forecast(self) -> None:
         payloads = {'empty': {'hourly': {}}, 'no hourly': {'error': True}, 'not json': b'<html>', 'list': [],
-                    'short': forecast(23)}
+                    'short': forecast(23), 'hourly list': {'hourly': [1]},
+                    'no time': {'hourly': {k: v for k, v in forecast()['hourly'].items() if k != 'time'}},
+                    'stale': forecast(time=hour_stamps(datetime(2000, 1, 1), 123))}
         for key in forecast()['hourly']:
             payloads[f'{key} empty'] = forecast(**{key: []})
-            payloads[f'{key} all null'] = forecast(**{key: [None] * 120})
-            payloads[f'{key} one gap'] = forecast(**{key: [1.0] * 5 + [None] + [1.0] * 114})
+            payloads[f'{key} all null'] = forecast(**{key: [None] * 123})
+            payloads[f'{key} one gap'] = forecast(**{key: [1.0] * 5 + [None] + [1.0] * 117})
             for bad in (NAN, INF, 'x'):
-                payloads[f'{key} {bad}'] = forecast(**{key: [bad] * 120})
+                payloads[f'{key} {bad}'] = forecast(**{key: [bad] * 123})
         for name, payload in payloads.items():
             with self.subTest(name):
                 self.assert_no_verdict(['--place', 'split'], payload)
@@ -556,6 +568,62 @@ class TestWeatherNoVerdict(unittest.TestCase):
                         passage_brief.main()
                     self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
                     self.assertIn('no verdict', err.getvalue())
+
+
+class TestWeatherWindow(unittest.TestCase):
+    """The verdict covers the hours from now, however late in the day the brief is run."""
+
+    @staticmethod
+    def open_meteo(api_now, gale_at=None):
+        """A fetcher that lays out its series like Open-Meteo, calm except for a gale at one hour."""
+        def fetch(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+            hour = api_now.replace(minute=0, second=0, microsecond=0)
+            if 'forecast_hours' in q:
+                first = hour - timedelta(hours=int(q.get('past_hours', 0)))
+                n = int(q.get('past_hours', 0)) + int(q['forecast_hours'])
+            else:  # forecast_days counts whole days from 00:00 UTC
+                first, n = hour.replace(hour=0), 24 * int(q['forecast_days'])
+            hourly = forecast(n)['hourly']
+            hourly['time'] = hour_stamps(first, n)
+            if gale_at is not None and gale_at.strftime('%Y-%m-%dT%H:%M') in hourly['time']:
+                i = hourly['time'].index(gale_at.strftime('%Y-%m-%dT%H:%M'))
+                hourly['wind_gusts_10m'][i], hourly['wave_height'][i] = 55.0, 3.5
+            return {'hourly': hourly}
+        return fetch
+
+    def brief(self, now, hours, gale_at=None, api_now=None):
+        return passage_brief.fetch_brief('x', 43.5, 16.4, hours, fetcher=self.open_meteo(api_now or now, gale_at), now=now)
+
+    def test_gale_after_midnight(self) -> None:
+        now = datetime(2026, 12, 22, 22, 0, tzinfo=timezone.utc)
+        res = self.brief(now, 24, gale_at=now + timedelta(hours=3))
+        self.assertEqual((res['verdict'], res['max_gust_kt'], res['max_wave_m']), ('NO-GO', 55.0, 3.5))
+
+    def test_window_is_exactly_the_hours_ahead(self) -> None:
+        # Every window length, at the start, middle and end of early and late hours.
+        for hours in range(1, 121):
+            for hh, mm in ((0, 0), (14, 22), (23, 59)):
+                now = datetime(2026, 12, 31, hh, mm, tzinfo=timezone.utc)
+                first = now.replace(minute=0)
+                last = first + timedelta(hours=hours + (mm > 0))
+                for offset, verdict in ((-1, 'GO'), (0, 'NO-GO'), (None, 'NO-GO'), (1, 'GO')):
+                    gale = last if offset is None else (first if offset <= 0 else last) + timedelta(hours=offset)
+                    with self.subTest(hours=hours, now=now, gale=gale):
+                        self.assertEqual(self.brief(now, hours, gale)['verdict'], verdict)
+
+    def test_hour_rolls_over_during_the_request(self) -> None:
+        now = datetime(2026, 12, 22, 14, 59, 59, tzinfo=timezone.utc)
+        for hours in (1, 24, 120):
+            for api_now in (now + timedelta(seconds=2), now - timedelta(minutes=59)):
+                with self.subTest(hours=hours, api_now=api_now):
+                    self.assertEqual(self.brief(now, hours, api_now=api_now)['verdict'], 'GO')
+
+    def test_series_that_misses_the_window_gives_no_verdict(self) -> None:
+        now = datetime(2026, 12, 22, 14, 22, tzinfo=timezone.utc)
+        for drift in (-3, 3, -48, 48):
+            with self.subTest(drift=drift), self.assertRaises(ValueError):
+                self.brief(now, 24, api_now=now + timedelta(hours=drift))
 
 
 class TestCpaRanges(unittest.TestCase):
