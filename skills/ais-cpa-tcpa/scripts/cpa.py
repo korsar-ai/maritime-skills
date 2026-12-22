@@ -19,6 +19,9 @@ def compute_cpa_tcpa(
     tgt_sog_kt: float,
     tgt_cog_deg: float,
 ) -> dict[str, Any]:
+    inputs = (own_lat, own_lon, own_sog_kt, own_cog_deg, tgt_lat, tgt_lon, tgt_sog_kt, tgt_cog_deg)
+    if not all(math.isfinite(v) for v in inputs):
+        raise ValueError('all positions, speeds and courses must be finite')
     mean_lat_rad = math.radians((own_lat + tgt_lat) / 2.0)
     dx_nm = (tgt_lon - own_lon) * NM_PER_DEG_LAT * math.cos(mean_lat_rad)
     dy_nm = (tgt_lat - own_lat) * NM_PER_DEG_LAT
@@ -50,6 +53,9 @@ def compute_cpa_tcpa(
             cpa_nm = math.hypot(cx, cy)
         else:
             cpa_nm = range_nm
+
+    if not all(math.isfinite(v) for v in (range_nm, rv2, tcpa_min, cpa_nm)):
+        raise ValueError('result is not finite; inputs out of range')
 
     if closing and cpa_nm <= 0.25 and tcpa_min <= 15.0:
         risk = 'CRITICAL'
@@ -85,7 +91,10 @@ def main() -> None:
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
 
-    res = compute_cpa_tcpa(args.own_lat, args.own_lon, args.own_sog, args.own_cog, args.tgt_lat, args.tgt_lon, args.tgt_sog, args.tgt_cog)
+    try:
+        res = compute_cpa_tcpa(args.own_lat, args.own_lon, args.own_sog, args.own_cog, args.tgt_lat, args.tgt_lon, args.tgt_sog, args.tgt_cog)
+    except ValueError as e:
+        p.error(str(e))
     if args.json:
         print(json.dumps(res, indent=2))
         return

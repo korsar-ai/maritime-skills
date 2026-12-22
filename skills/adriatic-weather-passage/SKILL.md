@@ -1,16 +1,15 @@
 ---
 name: adriatic-weather-passage
-description: Generate a live Adriatic marine weather, Bora/Jugo wind-risk, sea-state, and twilight passage brief using real Open-Meteo marine forecasts and map.korsar.ai. Use when planning a passage, checking Croatia/Adriatic weather, or assessing anchorage shelter.
+description: Generate a live Adriatic marine weather, Bora/Jugo wind-risk, and sea-state passage brief using real Open-Meteo marine forecasts and map.korsar.ai. Use when planning a passage, checking Croatia/Adriatic weather, or assessing anchorage shelter.
 ---
 
 # Adriatic Weather & Passage Brief
 
-Use this skill whenever a skipper, navigator, or maritime agent needs a live sea-state, wind-regime, and night-visibility brief for the Adriatic Sea.
+Use this skill whenever a skipper, navigator, or maritime agent needs a live sea-state, and wind-regime brief for the Adriatic Sea.
 
 ## When to Use
 - Planning a coastal or island passage in Croatia / the Adriatic (Split, Zadar, Rijeka, Rovinj, Pula, Hvar, Vis, Korčula, Dubrovnik, Šibenik, Kornati, Kvarner) or any custom `lat,lon`.
 - Checking Bora (NE), Jugo (SE), or Maestral (NW) wind gusts and significant wave height before departure.
-- Estimating sunset, civil twilight, and night-passage visibility risk.
 
 ## Command
 

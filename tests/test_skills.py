@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import math
+import re
+import runpy
+import shlex
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS_DIR = ROOT / 'skills'
@@ -330,6 +336,141 @@ class TestJsonCli(unittest.TestCase):
         bad = subprocess.run([sys.executable, str(SKILLS_DIR / cmds[2][0]), '--fuel', '1', '--burn-per-h', '0', '--speed-kt', '5'],
                              capture_output=True, text=True, check=False)
         self.assertNotEqual(bad.returncode, 0)
+
+
+def documented_commands():
+    """Every `python3 skills/...` command in the bash blocks of README.md and the SKILL.md files.
+
+    Yields (file name, argv after `python3`, the `text` block that directly follows the bash block or None).
+    """
+    for doc in [ROOT / 'README.md', *sorted(SKILLS_DIR.glob('*/SKILL.md'))]:
+        text = doc.read_text(encoding='utf-8')
+        for m in re.finditer(r'^```bash\n(.*?)^```\n(?:```text\n(.*?)^```\n)?', text, re.M | re.S):
+            for line in m.group(1).replace('\\\n', ' ').splitlines():
+                if line.startswith('python3 skills/'):
+                    yield doc.relative_to(ROOT).as_posix(), shlex.split(line, comments=True)[1:], m.group(2)
+
+
+def run_script(argv):
+    return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=ROOT, check=False)
+
+
+class TestDocumentedCommands(unittest.TestCase):
+    WEATHER = 'passage_brief.py'
+
+    def test_every_documented_command_is_found(self) -> None:
+        docs = [ROOT / 'README.md', *SKILLS_DIR.glob('*/SKILL.md')]
+        mentioned = sum(len(re.findall(r'^\s*python3 skills/', d.read_text(encoding='utf-8'), re.M)) for d in docs)
+        found = len(list(documented_commands()))
+        self.assertEqual(found, mentioned)
+        self.assertGreaterEqual(found, 19)
+
+    def test_offline_commands_succeed(self) -> None:
+        nmea = 0
+        for doc, argv, _ in documented_commands():
+            if argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv):
+                r = run_script(argv)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if '--nmea' in argv:
+                    nmea += 1
+                    self.assertTrue(json.loads(r.stdout)['checksum_valid'])
+        self.assertGreaterEqual(nmea, 1)
+
+    def test_weather_commands_parse_without_network(self) -> None:
+        ran = 0
+        for doc, argv, _ in documented_commands():
+            if not argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv), \
+                    mock.patch('urllib.request.urlopen', side_effect=lambda *a, **k: io.BytesIO(b'{"hourly": {}}')), \
+                    mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                runpy.run_path(str(ROOT / argv[0]), run_name='__main__')
+                self.assertIn('map.korsar.ai', out.getvalue())
+                ran += 1
+        self.assertGreaterEqual(ran, 1)
+
+    def test_printed_example_outputs_match(self) -> None:
+        compared = 0
+        for doc, argv, expected in documented_commands():
+            if expected is None or argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv):
+                self.assertEqual(run_script(argv).stdout, expected)
+                compared += 1
+        self.assertGreaterEqual(compared, 3)
+
+
+class TestInvalidInputRejected(unittest.TestCase):
+    ANCHORAGE = {'depth_m': 7.0, 'bow_height_m': 1.2, 'tide_rise_m': 0.4, 'loa_m': 12.0, 'wind_kt': 18.0, 'hazard_dist_m': 70.0}
+    CPA = {'own_lat': 43.5, 'own_lon': 16.4, 'own_sog_kt': 8.0, 'own_cog_deg': 0.0,
+           'tgt_lat': 43.53, 'tgt_lon': 16.4, 'tgt_sog_kt': 10.0, 'tgt_cog_deg': 180.0}
+
+    def assert_clean_cli_error(self, *argv: str) -> None:
+        r = run_script(argv)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, '')
+        self.assertNotIn('Traceback', r.stderr)
+
+    def test_dr_never_reports_the_pole(self) -> None:
+        for lat in (89.999999, -89.999999, 89.999996, -89.999996):
+            for obs in ((), (89.0, 0.0)):
+                with self.subTest(lat=lat, obs=obs), self.assertRaises(ValueError):
+                    dr.dead_reckon(lat, 0, 0, 0, 1, *obs)
+        self.assertEqual(dr.dead_reckon(89.999994, 0, 0, 0, 0)['dr_lat'], 89.99999)
+        self.assertLess(dr.dead_reckon(89.999999, 0, 180, 6, 1)['dr_lat'], 90)
+        self.assert_clean_cli_error('skills/dead-reckoning-fix/scripts/dr.py', '--lat', '89.999999', '--lon', '0',
+                                    '--course-deg', '0', '--speed-kt', '0', '--hours', '0')
+
+    def test_dr_latitude_invariant_near_poles(self) -> None:
+        # Exhaustive over 1e-7 deg steps within 2e-5 deg of both poles: a result is either rejected or short of the pole.
+        for sign in (1, -1):
+            for i in range(1, 201):
+                try:
+                    res = dr.dead_reckon(sign * (90 - i * 1e-7), 0, 0, 0, 0)
+                except ValueError:
+                    continue
+                self.assertLess(abs(res['dr_lat']), 90)
+
+    def test_anchorage(self) -> None:
+        bad = [(k, v) for k in self.ANCHORAGE for v in (NAN, INF, -INF)]
+        bad += [('depth_m', 0.0), ('depth_m', -7.0), ('depth_m', 1e200), ('depth_m', 1e308), ('loa_m', 0.0),
+                ('wind_kt', -50.0), ('hazard_dist_m', -1.0)]
+        for key, value in bad:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                anchorage.calculate_anchorage(**{**self.ANCHORAGE, key: value})
+        for key, value in [('depth_m', 'nan'), ('depth_m', '1e308'), ('depth_m', '-7'), ('wind_kt', '-50'), ('hazard_dist_m', 'nan')]:
+            args = {**self.ANCHORAGE, key: value}
+            self.assert_clean_cli_error('skills/anchorage-scope-swing/scripts/anchorage.py',
+                                        *[f'--{k.replace("_", "-")}={v}' for k, v in args.items()])
+        # unchanged: no hazard given, negative bow height / tide rise treated as zero
+        res = anchorage.calculate_anchorage(7.0, -1.0, -1.0, 12.0, 0.0)
+        self.assertEqual((res['vertical_drop_m'], res['hazard_clearance_m']), (7.0, None))
+
+    def test_colregs_bearing(self) -> None:
+        for value in (NAN, INF, -INF):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                colregs.evaluate_encounter('power', 'power', relative_bearing=value)
+            self.assert_clean_cli_error('skills/colregs-verifier/scripts/colregs.py', f'--relative-bearing={value}')
+
+    def test_cpa(self) -> None:
+        for key in self.CPA:
+            for value in (NAN, INF, -INF):
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    cpa.compute_cpa_tcpa(**{**self.CPA, key: value})
+        with self.assertRaises(ValueError):
+            cpa.compute_cpa_tcpa(**{**self.CPA, 'tgt_sog_kt': 1e200})
+        self.assert_clean_cli_error('skills/ais-cpa-tcpa/scripts/cpa.py',
+                                    *[f'--{k.removesuffix("_kt").removesuffix("_deg").replace("_", "-")}={v}'
+                                      for k, v in {**self.CPA, 'tgt_sog_kt': NAN}.items()])
+
+    def test_horizon(self) -> None:
+        for value in (NAN, INF, -INF, -1.0):
+            for args in ((value, 1.0), (4.0, value)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    horizon.compute_horizon(*args)
+            self.assert_clean_cli_error('skills/radar-thermal-horizon/scripts/horizon.py', f'--sensor-height-m={value}', '--json')
 
 
 if __name__ == '__main__':

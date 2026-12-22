@@ -19,8 +19,15 @@ def calculate_anchorage(
     bottom: str = 'sand',
     hazard_dist_m: float | None = None,
 ) -> dict[str, Any]:
+    inputs = {'depth_m': depth_m, 'bow_height_m': bow_height_m, 'tide_rise_m': tide_rise_m, 'loa_m': loa_m,
+              'wind_kt': wind_kt, 'hazard_dist_m': 0.0 if hazard_dist_m is None else hazard_dist_m}
+    for name, value in inputs.items():
+        if not math.isfinite(value):
+            raise ValueError(f'{name} must be finite')
     if depth_m <= 0 or loa_m <= 0:
         raise ValueError('depth_m and loa_m must be positive')
+    if wind_kt < 0 or (hazard_dist_m is not None and hazard_dist_m < 0):
+        raise ValueError('wind_kt and hazard_dist_m must be non-negative')
     vertical_m = depth_m + max(bow_height_m, 0.0) + max(tide_rise_m, 0.0)
 
     # Recommended baseline scope ratio by rode type & forecast wind
@@ -32,8 +39,13 @@ def calculate_anchorage(
     factor = BOTTOM_FACTOR.get(bottom, 1.1)
     rec_scope = round(base_scope * factor, 1)
     rode_length_m = round(vertical_m * rec_scope, 1)
-    horiz_rode_m = math.sqrt(max(rode_length_m ** 2 - vertical_m ** 2, 0.0))
+    try:
+        horiz_rode_m = math.sqrt(max(rode_length_m ** 2 - vertical_m ** 2, 0.0))
+    except OverflowError:
+        raise ValueError('result is not finite; inputs out of range') from None
     swing_radius_m = round(horiz_rode_m + loa_m, 1)
+    if not all(math.isfinite(v) for v in (vertical_m, rode_length_m, horiz_rode_m, swing_radius_m)):
+        raise ValueError('result is not finite; inputs out of range')
 
     clearance_m = None
     status = 'SAFE'
@@ -73,7 +85,10 @@ def main() -> None:
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
 
-    res = calculate_anchorage(args.depth_m, args.bow_height_m, args.tide_rise_m, args.loa_m, args.wind_kt, args.rode, args.bottom, args.hazard_dist_m)
+    try:
+        res = calculate_anchorage(args.depth_m, args.bow_height_m, args.tide_rise_m, args.loa_m, args.wind_kt, args.rode, args.bottom, args.hazard_dist_m)
+    except ValueError as e:
+        p.error(str(e))
     if args.json:
         print(json.dumps(res, indent=2))
         return

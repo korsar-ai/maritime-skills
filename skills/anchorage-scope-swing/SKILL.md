@@ -17,4 +17,5 @@ python3 skills/anchorage-scope-swing/scripts/anchorage.py \
 
 ## Notes
 - Scope is always calculated from **vertical distance = water depth + bow roller height + expected tide rise**, never water depth alone.
+- Rejects non-finite input or results, zero or negative depth and LOA, and negative wind or hazard distance (exit 2). Treat a rejection as no verdict, never as safe.
 - In Mediterranean / Adriatic anchorages with tight bays, verify swing clearance against rocks, shoals, and neighboring boats on `https://map.korsar.ai/`.

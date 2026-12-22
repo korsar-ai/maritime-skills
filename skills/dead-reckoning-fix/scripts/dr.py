@@ -80,6 +80,8 @@ def dead_reckon(lat: float, lon: float, course_deg: float, speed_kt: float, hour
         raise ValueError('speed and hours must be non-negative')
     dist = speed_kt * hours
     dr_lat, dr_lon, track_dlon = _destination(lat, lon, course_deg, dist)
+    if abs(round(dr_lat, 5)) >= 90:
+        raise ValueError('DR position is at a pole to reporting precision (5 decimals)')
     res: dict[str, Any] = {
         'method': 'rhumb-line',
         'distance_nm': round(dist, 3),

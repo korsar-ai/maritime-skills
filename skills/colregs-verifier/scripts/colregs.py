@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from typing import Any
 
 # Lower rank = higher priority (stand-on over higher rank) per COLREGs Rule 18
@@ -39,6 +40,9 @@ def evaluate_encounter(
 ) -> dict[str, Any]:
     if own not in HIERARCHY or target not in HIERARCHY:
         raise ValueError(f'Unknown vessel type; choose from {", ".join(HIERARCHY)}')
+
+    if relative_bearing is not None and not math.isfinite(relative_bearing):
+        raise ValueError('relative_bearing must be finite')
 
     # Rule 13 overrides Rule 18 and all other steering rules when overtaking!
     if overtaking:
@@ -128,7 +132,10 @@ def main() -> None:
         out = {'signal': args.signal, **SIGNALS[args.signal]}
     else:
         windward = None if args.own_windward is None else (args.own_windward == 'yes')
-        out = evaluate_encounter(args.own, args.target, args.relative_bearing, args.overtaking, args.own_tack, args.target_tack, windward)
+        try:
+            out = evaluate_encounter(args.own, args.target, args.relative_bearing, args.overtaking, args.own_tack, args.target_tack, windward)
+        except ValueError as e:
+            p.error(str(e))
 
     if args.json:
         print(json.dumps(out, indent=2))
