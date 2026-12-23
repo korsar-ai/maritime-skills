@@ -542,6 +542,14 @@ class TestWeatherNoVerdict(unittest.TestCase):
             payloads[f'{key} one gap'] = forecast(**{key: [1.0] * 5 + [None] + [1.0] * 117})
             for bad in (NAN, INF, 'x'):
                 payloads[f'{key} {bad}'] = forecast(**{key: [bad] * 123})
+        for key in forecast()['hourly']:
+            if key != 'time':  # JSON true is not 1 kt, and a huge integer is not a traceback
+                payloads[f'{key} boolean'] = forecast(**{key: [True] * 123})
+                payloads[f'{key} huge integer'] = forecast(**{key: [10 ** 400] * 123})
+        # A repeated hour is ambiguous: a later calm value must not replace a gale.
+        twice = {k: v + [v[1]] for k, v in forecast()['hourly'].items()}
+        twice['wind_gusts_10m'][1] = 60.0
+        payloads['repeated hour'] = {'hourly': twice}
         for name, payload in payloads.items():
             with self.subTest(name):
                 self.assert_no_verdict(['--place', 'split'], payload)
@@ -618,6 +626,17 @@ class TestWeatherWindow(unittest.TestCase):
             for api_now in (now + timedelta(seconds=2), now - timedelta(minutes=59)):
                 with self.subTest(hours=hours, api_now=api_now):
                     self.assertEqual(self.brief(now, hours, api_now=api_now)['verdict'], 'GO')
+
+    def test_computer_clock_error(self) -> None:
+        # Two hours off either way gives no verdict; less than that can shift the window, as SPEC.md states.
+        now = datetime(2026, 12, 22, 14, 22, tzinfo=timezone.utc)
+        for hours in (1, 24, 120):
+            for error in (-2, 2):
+                with self.subTest(hours=hours, error=error), self.assertRaises(ValueError):
+                    self.brief(now + timedelta(hours=error), hours, api_now=now)
+            with self.subTest(hours=hours, error=-1):
+                slow = self.brief(now - timedelta(hours=1), hours, gale_at=now.replace(minute=0) - timedelta(hours=1), api_now=now)
+                self.assertEqual(slow['verdict'], 'NO-GO')
 
     def test_series_that_misses_the_window_gives_no_verdict(self) -> None:
         now = datetime(2026, 12, 22, 14, 22, tzinfo=timezone.utc)

@@ -5,6 +5,7 @@ import argparse
 import http.client
 import json
 import math
+import sys
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -72,8 +73,11 @@ def _series(hourly: Any, key: str, window: list[str]) -> list[float]:
     if not (isinstance(raw, list) and len(raw) == len(times)):
         raise ValueError(f'no complete forecast data for {key}')
     by_time = {time: x for time, x in zip(times, raw) if isinstance(time, str)}
+    if len(by_time) != len(times):
+        raise ValueError(f'repeated or invalid forecast time stamps for {key}')
     values = [by_time.get(time) for time in window]
-    if not all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in values):
+    # type(), not isinstance(): JSON true is not a number. The upper bound rejects infinity and huge integers.
+    if not all(type(x) in (int, float) and 0 <= x <= sys.float_info.max for x in values):
         raise ValueError(f'no complete forecast data for {key} from {window[0]} to {window[-1]} UTC')
     return [float(x) for x in values]
 
