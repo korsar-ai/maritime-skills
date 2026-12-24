@@ -10,6 +10,8 @@ KM_PER_NM = 1.852
 
 
 def compute_horizon(sensor_height_m: float, target_height_m: float = 0.0) -> dict[str, Any]:
+    if not (math.isfinite(sensor_height_m) and math.isfinite(target_height_m)):
+        raise ValueError('Heights must be finite')
     if sensor_height_m < 0 or target_height_m < 0:
         raise ValueError('Heights must be non-negative')
     root_sum = math.sqrt(sensor_height_m) + math.sqrt(target_height_m)
@@ -33,7 +35,10 @@ def main() -> None:
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
 
-    res = compute_horizon(args.sensor_height_m, args.target_height_m)
+    try:
+        res = compute_horizon(args.sensor_height_m, args.target_height_m)
+    except ValueError as e:
+        p.error(str(e))
     if args.json:
         print(json.dumps(res, indent=2))
         return

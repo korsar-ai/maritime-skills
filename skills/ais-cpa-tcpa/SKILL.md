@@ -15,8 +15,13 @@ python3 skills/ais-cpa-tcpa/scripts/cpa.py \
   --tgt-lat 43.4500 --tgt-lon 16.4400 --tgt-sog 10.0 --tgt-cog 315
 ```
 
+## Input Ranges
+Latitude [-90, 90], longitude [-180, 180], SOG [0, 102.3) kt, COG [0, 360). Anything else, including the AIS "not available" values (91, 181, 102.3, 360), exits 2 with no risk result.
+
 ## Risk Thresholds
 - `CRITICAL`: CPA ≤ 0.25 NM and 0 ≤ TCPA ≤ 15 min
 - `WARNING`: CPA ≤ 0.50 NM and 0 ≤ TCPA ≤ 30 min
 - `MONITOR`: CPA ≤ 1.00 NM and TCPA ≥ 0
 - `CLEAR`: CPA > 1.00 NM or target already opening (TCPA < 0)
+
+Targets on the same course and speed have TCPA = 0 and are classified by their current range.

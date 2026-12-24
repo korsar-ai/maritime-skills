@@ -90,7 +90,7 @@ python3 skills/anchorage-scope-swing/scripts/anchorage.py \
   --depth-m 7 --bow-height-m 1.3 --tide-rise-m 0.4 --loa-m 12.5 --wind-kt 22 --bottom sand --hazard-dist-m 70
 ```
 ```text
-Status:          SAFE
+Status:          CAUTION
 Vertical drop:   8.7 m
 Scope ratio:     5.0:1 (chain, sand)
 Rode to pay out: 43.5 m
@@ -105,8 +105,13 @@ Hazard margin:   14.9 m
 Run the deterministic unit suite and CLI smoke checks:
 
 ```bash
-make prove
+nix develop      # optional: pinned Python 3, make and CA certificates
+make test        # unit tests, including every documented command
+make e2e         # CLI smoke run of the offline skills
+make prove       # both
 ```
+
+Run any skill from the repository root with `python3 skills/<skill>/scripts/<script>.py --help`. Invalid input or missing forecast data exits with status 2 and no verdict (see [SPEC.md](SPEC.md#safety-rules)).
 
 Pull requests adding verified maritime skills (e.g. tidal stream harmonics, IALA Region A/B buoyage & light characteristics, VHF DSC channel/MMSI lookup, polar VMG routing, celestial sight reduction) are welcome — every skill must include a `SKILL.md`, a zero-dependency CLI script, and deterministic unit tests in `tests/`.
 

@@ -11,7 +11,7 @@ Never guess maritime right-of-way from memory alone. Run the deterministic verif
 
 ```bash
 # Power-driven crossing (target 45° on your starboard bow):
-python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 45 --aspect port
+python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 45
 
 # Rule 18 hierarchy (sailing vs restricted in ability to maneuver):
 python3 skills/colregs-verifier/scripts/colregs.py --own sailing --target ram

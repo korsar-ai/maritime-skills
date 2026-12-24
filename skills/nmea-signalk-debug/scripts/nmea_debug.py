@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 from typing import Any
 
 PGNS: dict[int, dict[str, Any]] = {
@@ -24,15 +26,41 @@ def nmea_checksum(body: str) -> str:
     return f'{acc:02X}'
 
 
-def _dm_to_deg(val: str, hemi: str) -> float | None:
-    if not val or '.' not in val:
+def _num(val: str, name: str, low: float = 0.0, high: float = math.inf) -> float | None:
+    """A numeric field: None when empty, otherwise finite and within [low, high]."""
+    if not val:
         return None
-    dot = val.index('.')
-    deg_len = dot - 2
-    deg = float(val[:deg_len]) + float(val[deg_len:]) / 60.0
-    if hemi.upper() in ('S', 'W'):
-        deg = -deg
-    return round(deg, 6)
+    try:
+        x = float(val)
+    except ValueError:
+        raise ValueError(f'{name} is not a number: {val!r}') from None
+    if not (math.isfinite(x) and low <= x <= high):
+        raise ValueError(f'{name} out of range: {val!r}')
+    return x
+
+
+def _choice(val: str, name: str, allowed: tuple[str, ...]) -> str:
+    if val and val not in allowed:
+        raise ValueError(f'{name} must be one of {", ".join(allowed)}: {val!r}')
+    return val
+
+
+def _dm_to_deg(val: str, hemi: str, name: str, hemis: tuple[str, str], limit: float) -> float | None:
+    if not val:
+        return None
+    m = re.fullmatch(r'([0-9]{1,3})([0-9]{2}(?:\.[0-9]*)?)', val)
+    if not m or float(m.group(2)) >= 60:
+        raise ValueError(f'{name} is not in (d)ddmm.mmm form: {val!r}')
+    deg = float(m.group(1)) + float(m.group(2)) / 60.0
+    if deg > limit:
+        raise ValueError(f'{name} out of range: {val!r}')
+    if hemi not in hemis:
+        raise ValueError(f'{name} hemisphere must be {" or ".join(hemis)}: {hemi!r}')
+    return round(-deg if hemi == hemis[1] else deg, 6)
+
+
+# Fields needed, including the address, to decode each supported sentence type.
+MIN_FIELDS = {'RMC': 10, 'MWV': 6, 'HDT': 2, 'DBT': 4}
 
 
 def parse_nmea0183(sentence: str) -> dict[str, Any]:
@@ -40,37 +68,44 @@ def parse_nmea0183(sentence: str) -> dict[str, Any]:
     if not s or s[0] not in ('$', '!'):
         raise ValueError('NMEA sentence must start with $ or !')
     body, _, given = s[1:].partition('*')
+    if not body.isascii():
+        raise ValueError('NMEA sentence must be ASCII')
     expected = nmea_checksum(body)
     checksum_ok = (given.upper() == expected) if given else False
     parts = body.split(',')
+    if not parts[0].isalnum():
+        raise ValueError(f'NMEA sentence has no valid address field: {parts[0]!r}')
     talker = parts[0][:2]
     msg_type = parts[0][2:]
+    if len(parts) < MIN_FIELDS.get(msg_type, 0):
+        raise ValueError(f'{msg_type} sentence has too few fields')
     decoded: dict[str, Any] = {}
 
-    if msg_type == 'RMC' and len(parts) >= 10:
+    if msg_type == 'RMC':
         decoded = {
             'utc_time': parts[1],
-            'valid': parts[2] == 'A',
-            'lat': _dm_to_deg(parts[3], parts[4]),
-            'lon': _dm_to_deg(parts[5], parts[6]),
-            'sog_kt': float(parts[7]) if parts[7] else None,
-            'cog_deg': float(parts[8]) if parts[8] else None,
+            'valid': _choice(parts[2], 'status', ('A', 'V')) == 'A',
+            'lat': _dm_to_deg(parts[3], parts[4], 'latitude', ('N', 'S'), 90),
+            'lon': _dm_to_deg(parts[5], parts[6], 'longitude', ('E', 'W'), 180),
+            'sog_kt': _num(parts[7], 'speed over ground'),
+            'cog_deg': _num(parts[8], 'course over ground', high=360),
             'date_ddmmyy': parts[9],
             'signalk': ['navigation.position', 'navigation.speedOverGround', 'navigation.courseOverGroundTrue'],
         }
-    elif msg_type == 'MWV' and len(parts) >= 6:
+    elif msg_type == 'MWV':
+        units = _choice(parts[4], 'wind speed unit', ('N', 'M', 'K', 'S'))
         decoded = {
-            'wind_angle_deg': float(parts[1]) if parts[1] else None,
-            'reference': 'relative/apparent' if parts[2] == 'R' else 'theoretical/true',
-            'wind_speed': float(parts[3]) if parts[3] else None,
-            'units': {'N': 'knots', 'M': 'm/s', 'K': 'km/h'}.get(parts[4], parts[4]),
-            'valid': parts[5] == 'A',
+            'wind_angle_deg': _num(parts[1], 'wind angle', high=360),
+            'reference': 'relative/apparent' if _choice(parts[2], 'wind reference', ('R', 'T')) == 'R' else 'theoretical/true',
+            'wind_speed': _num(parts[3], 'wind speed'),
+            'units': {'N': 'knots', 'M': 'm/s', 'K': 'km/h', 'S': 'mph'}.get(units, units),
+            'valid': _choice(parts[5], 'status', ('A', 'V')) == 'A',
             'signalk': ['environment.wind.angleApparent', 'environment.wind.speedApparent'],
         }
-    elif msg_type == 'HDT' and len(parts) >= 2:
-        decoded = {'heading_true_deg': float(parts[1]) if parts[1] else None, 'signalk': ['navigation.headingTrue']}
-    elif msg_type == 'DBT' and len(parts) >= 4:
-        decoded = {'depth_m': float(parts[3]) if parts[3] else None, 'signalk': ['environment.depth.belowTransducer']}
+    elif msg_type == 'HDT':
+        decoded = {'heading_true_deg': _num(parts[1], 'heading', high=360), 'signalk': ['navigation.headingTrue']}
+    elif msg_type == 'DBT':
+        decoded = {'depth_m': _num(parts[3], 'depth'), 'signalk': ['environment.depth.belowTransducer']}
 
     return {
         'talker': talker,
@@ -85,16 +120,20 @@ def parse_nmea0183(sentence: str) -> dict[str, Any]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description='NMEA 0183 parser & NMEA 2000 PGN / SignalK lookup.')
-    p.add_argument('--nmea', help='Raw NMEA 0183 sentence')
-    p.add_argument('--pgn', type=int, help='NMEA 2000 PGN number (e.g. 130306)')
+    source = p.add_mutually_exclusive_group()
+    source.add_argument('--nmea', help='Raw NMEA 0183 sentence')
+    source.add_argument('--pgn', type=int, help='NMEA 2000 PGN number (e.g. 130306)')
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
 
-    if args.nmea:
-        res = parse_nmea0183(args.nmea)
+    if args.nmea is not None:
+        try:
+            res = parse_nmea0183(args.nmea)
+        except ValueError as e:
+            p.error(str(e))
     elif args.pgn is not None:
         if args.pgn not in PGNS:
-            raise SystemExit(f'Unknown PGN {args.pgn}. Known: {sorted(PGNS)}')
+            p.error(f'Unknown PGN {args.pgn}. Known: {sorted(PGNS)}')
         res = {'pgn': args.pgn, **PGNS[args.pgn]}
     else:
         res = {'known_pgns': sorted(PGNS)}

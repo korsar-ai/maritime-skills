@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
+import http.client
 import importlib.util
+import io
+import itertools
 import json
 import math
+import re
+import runpy
+import shlex
 import subprocess
 import sys
 import unittest
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS_DIR = ROOT / 'skills'
@@ -105,7 +115,10 @@ class TestAdriaticWeather(unittest.TestCase):
             }
         }
         marine = {'hourly': {'wave_height': [0.5, 1.8, 0.9], 'wave_period': [3.5, 5.2, 4.1]}}
-        res = passage_brief.summarize_forecast('Split Channel', 43.5081, 16.4402, weather, marine, hours=24)
+        now = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        for data in (weather, marine):
+            data['hourly'] = {'time': hour_stamps(now, 3), **data['hourly']}
+        res = passage_brief.summarize_forecast('Split Channel', 43.5081, 16.4402, weather, marine, hours=2, now=now)
         self.assertEqual(res['verdict'], 'NO-GO')
         self.assertEqual(res['max_gust_kt'], 38.0)
         self.assertIn('GALE Bora', res['wind_regime'])
@@ -330,6 +343,421 @@ class TestJsonCli(unittest.TestCase):
         bad = subprocess.run([sys.executable, str(SKILLS_DIR / cmds[2][0]), '--fuel', '1', '--burn-per-h', '0', '--speed-kt', '5'],
                              capture_output=True, text=True, check=False)
         self.assertNotEqual(bad.returncode, 0)
+
+
+def documented_commands():
+    """Every `python3 skills/...` command in the bash blocks of README.md and the SKILL.md files.
+
+    Yields (file name, argv after `python3`, the `text` block that directly follows the bash block or None).
+    """
+    for doc in [ROOT / 'README.md', *sorted(SKILLS_DIR.glob('*/SKILL.md'))]:
+        text = doc.read_text(encoding='utf-8')
+        for m in re.finditer(r'^```bash\n(.*?)^```\n(?:```text\n(.*?)^```\n)?', text, re.M | re.S):
+            for line in m.group(1).replace('\\\n', ' ').splitlines():
+                if line.startswith('python3 skills/'):
+                    yield doc.relative_to(ROOT).as_posix(), shlex.split(line, comments=True)[1:], m.group(2)
+
+
+def run_script(argv):
+    return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=ROOT, check=False)
+
+
+def hour_stamps(first, n):
+    return [(first + timedelta(hours=i)).strftime('%Y-%m-%dT%H:%M') for i in range(n)]
+
+
+def forecast(n=123, **override):
+    """A calm, complete stubbed Open-Meteo payload (serves as both the wind and the marine response)."""
+    values = {'wind_speed_10m': 8.0, 'wind_gusts_10m': 12.0, 'wind_direction_10m': 310.0, 'wave_height': 0.4, 'wave_period': 3.5}
+    first = datetime.now(timezone.utc) - timedelta(hours=1)
+    return {'hourly': {'time': hour_stamps(first.replace(minute=0), n), **{k: [v] * n for k, v in values.items()}, **override}}
+
+
+def run_weather(argv, payload):
+    """Run the weather CLI in-process with the network stubbed; return (exit code, stdout, stderr, requested URLs)."""
+    urls, code = [], 0
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+
+    def urlopen(req, *a, **k):
+        urls.append(req.full_url)
+        return io.BytesIO(body)
+
+    path = str(SKILLS_DIR / 'adriatic-weather-passage/scripts/passage_brief.py')
+    with mock.patch('urllib.request.urlopen', side_effect=urlopen), mock.patch.object(sys, 'argv', [path, *argv]), \
+            contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+        try:
+            runpy.run_path(path, run_name='__main__')
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue(), err.getvalue(), urls
+
+
+class TestDocumentedCommands(unittest.TestCase):
+    WEATHER = 'passage_brief.py'
+
+    def test_every_documented_command_is_found(self) -> None:
+        docs = [ROOT / 'README.md', *SKILLS_DIR.glob('*/SKILL.md')]
+        mentioned = sum(len(re.findall(r'^\s*python3 skills/', d.read_text(encoding='utf-8'), re.M)) for d in docs)
+        found = len(list(documented_commands()))
+        self.assertEqual(found, mentioned)
+        self.assertGreaterEqual(found, 19)
+
+    def test_offline_commands_succeed(self) -> None:
+        nmea = 0
+        for doc, argv, _ in documented_commands():
+            if argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv):
+                r = run_script(argv)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if '--nmea' in argv:
+                    nmea += 1
+                    self.assertTrue(json.loads(r.stdout)['checksum_valid'])
+        self.assertGreaterEqual(nmea, 1)
+
+    def test_weather_commands_parse_without_network(self) -> None:
+        ran = 0
+        for doc, argv, _ in documented_commands():
+            if not argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv):
+                code, out, err, _ = run_weather(argv[1:], forecast())
+                self.assertEqual(code, 0, err)
+                self.assertIn('map.korsar.ai', out)
+                ran += 1
+        self.assertGreaterEqual(ran, 1)
+
+    def test_printed_example_outputs_match(self) -> None:
+        compared = 0
+        for doc, argv, expected in documented_commands():
+            if expected is None or argv[0].endswith(self.WEATHER):
+                continue
+            with self.subTest(doc=doc, argv=argv):
+                self.assertEqual(run_script(argv).stdout, expected)
+                compared += 1
+        self.assertGreaterEqual(compared, 3)
+
+
+class TestInvalidInputRejected(unittest.TestCase):
+    ANCHORAGE = {'depth_m': 7.0, 'bow_height_m': 1.2, 'tide_rise_m': 0.4, 'loa_m': 12.0, 'wind_kt': 18.0, 'hazard_dist_m': 70.0}
+    CPA = {'own_lat': 43.5, 'own_lon': 16.4, 'own_sog_kt': 8.0, 'own_cog_deg': 0.0,
+           'tgt_lat': 43.53, 'tgt_lon': 16.4, 'tgt_sog_kt': 10.0, 'tgt_cog_deg': 180.0}
+
+    def assert_clean_cli_error(self, *argv: str) -> None:
+        r = run_script(argv)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, '')
+        self.assertNotIn('Traceback', r.stderr)
+
+    def test_dr_never_reports_the_pole(self) -> None:
+        for lat in (89.999999, -89.999999, 89.999996, -89.999996):
+            for obs in ((), (89.0, 0.0)):
+                with self.subTest(lat=lat, obs=obs), self.assertRaises(ValueError):
+                    dr.dead_reckon(lat, 0, 0, 0, 1, *obs)
+        self.assertEqual(dr.dead_reckon(89.999994, 0, 0, 0, 0)['dr_lat'], 89.99999)
+        self.assertLess(dr.dead_reckon(89.999999, 0, 180, 6, 1)['dr_lat'], 90)
+        self.assert_clean_cli_error('skills/dead-reckoning-fix/scripts/dr.py', '--lat', '89.999999', '--lon', '0',
+                                    '--course-deg', '0', '--speed-kt', '0', '--hours', '0')
+
+    def test_dr_latitude_invariant_near_poles(self) -> None:
+        # Exhaustive over 1e-7 deg steps within 2e-5 deg of both poles: a result is either rejected or short of the pole.
+        for sign in (1, -1):
+            for i in range(1, 201):
+                try:
+                    res = dr.dead_reckon(sign * (90 - i * 1e-7), 0, 0, 0, 0)
+                except ValueError:
+                    continue
+                self.assertLess(abs(res['dr_lat']), 90)
+
+    def test_anchorage(self) -> None:
+        bad = [(k, v) for k in self.ANCHORAGE for v in (NAN, INF, -INF)]
+        bad += [('depth_m', 0.0), ('depth_m', -7.0), ('depth_m', 1e200), ('depth_m', 1e308), ('loa_m', 0.0),
+                ('wind_kt', -50.0), ('hazard_dist_m', -1.0)]
+        for key, value in bad:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                anchorage.calculate_anchorage(**{**self.ANCHORAGE, key: value})
+        for key, value in [('depth_m', 'nan'), ('depth_m', '1e308'), ('depth_m', '-7'), ('wind_kt', '-50'), ('hazard_dist_m', 'nan')]:
+            args = {**self.ANCHORAGE, key: value}
+            self.assert_clean_cli_error('skills/anchorage-scope-swing/scripts/anchorage.py',
+                                        *[f'--{k.replace("_", "-")}={v}' for k, v in args.items()])
+        # unchanged: no hazard given, negative bow height / tide rise treated as zero
+        res = anchorage.calculate_anchorage(7.0, -1.0, -1.0, 12.0, 0.0)
+        self.assertEqual((res['vertical_drop_m'], res['hazard_clearance_m']), (7.0, None))
+
+    def test_colregs_bearing(self) -> None:
+        for value in (NAN, INF, -INF):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                colregs.evaluate_encounter('power', 'power', relative_bearing=value)
+            self.assert_clean_cli_error('skills/colregs-verifier/scripts/colregs.py', f'--relative-bearing={value}')
+
+    def test_cpa(self) -> None:
+        for key in self.CPA:
+            for value in (NAN, INF, -INF):
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    cpa.compute_cpa_tcpa(**{**self.CPA, key: value})
+        with self.assertRaises(ValueError):
+            cpa.compute_cpa_tcpa(**{**self.CPA, 'tgt_sog_kt': 1e200})
+        self.assert_clean_cli_error('skills/ais-cpa-tcpa/scripts/cpa.py',
+                                    *[f'--{k.removesuffix("_kt").removesuffix("_deg").replace("_", "-")}={v}'
+                                      for k, v in {**self.CPA, 'tgt_sog_kt': NAN}.items()])
+
+    def test_horizon(self) -> None:
+        for value in (NAN, INF, -INF, -1.0):
+            for args in ((value, 1.0), (4.0, value)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    horizon.compute_horizon(*args)
+            self.assert_clean_cli_error('skills/radar-thermal-horizon/scripts/horizon.py', f'--sensor-height-m={value}', '--json')
+
+
+class TestWeatherNoVerdict(unittest.TestCase):
+    def assert_no_verdict(self, argv, payload=None, fetched=True) -> None:
+        code, out, err, urls = run_weather(argv, forecast() if payload is None else payload)
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(out, '')
+        self.assertIn('error:', err)
+        if not fetched:
+            self.assertEqual(urls, [])
+
+    def test_bad_position_or_window(self) -> None:
+        for argv in (['--lat', '42.0'], ['--lon', '16.0'], ['--lat', 'nan', '--lon', 'nan'], ['--lat', 'inf', '--lon', '16'],
+                     ['--lat', '435', '--lon', '16'], ['--lat', '43', '--lon', '181'], ['--place', 'vis', '--lat', '42'],
+                     ['--place', 'vis', '--lat', '42', '--lon', '16'], ['--hours', '0'], ['--hours', '-5'], ['--hours', '121']):
+            with self.subTest(argv=argv):
+                self.assert_no_verdict(argv, fetched=False)
+
+    def test_custom_position_is_the_one_forecast(self) -> None:
+        code, out, err, urls = run_weather(['--lat', '42.0', '--lon', '17.5', '--json'], forecast())
+        self.assertEqual(code, 0, err)
+        self.assertEqual((json.loads(out)['lat'], json.loads(out)['lon']), (42.0, 17.5))
+        self.assertTrue(all('latitude=42.0000&longitude=17.5000' in u for u in urls))
+
+    def test_missing_or_broken_forecast(self) -> None:
+        payloads = {'empty': {'hourly': {}}, 'no hourly': {'error': True}, 'not json': b'<html>', 'list': [],
+                    'short': forecast(23), 'hourly list': {'hourly': [1]},
+                    'no time': {'hourly': {k: v for k, v in forecast()['hourly'].items() if k != 'time'}},
+                    'stale': forecast(time=hour_stamps(datetime(2000, 1, 1), 123))}
+        for key in forecast()['hourly']:
+            payloads[f'{key} empty'] = forecast(**{key: []})
+            payloads[f'{key} all null'] = forecast(**{key: [None] * 123})
+            payloads[f'{key} one gap'] = forecast(**{key: [1.0] * 5 + [None] + [1.0] * 117})
+            for bad in (NAN, INF, 'x'):
+                payloads[f'{key} {bad}'] = forecast(**{key: [bad] * 123})
+        for key in forecast()['hourly']:
+            if key != 'time':  # JSON true is not 1 kt, and a huge integer is not a traceback
+                payloads[f'{key} boolean'] = forecast(**{key: [True] * 123})
+                payloads[f'{key} huge integer'] = forecast(**{key: [10 ** 400] * 123})
+        # A repeated hour is ambiguous: a later calm value must not replace a gale.
+        twice = {k: v + [v[1]] for k, v in forecast()['hourly'].items()}
+        twice['wind_gusts_10m'][1] = 60.0
+        payloads['repeated hour'] = {'hourly': twice}
+        for name, payload in payloads.items():
+            with self.subTest(name):
+                self.assert_no_verdict(['--place', 'split'], payload)
+
+    def test_network_failure(self) -> None:
+        with mock.patch.object(passage_brief.urllib.request, 'urlopen', side_effect=OSError('offline')), \
+                mock.patch.object(sys, 'argv', ['passage_brief.py']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+            passage_brief.main()
+        self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
+        self.assertIn('offline', err.getvalue())
+
+    def test_truncated_or_garbled_response(self) -> None:
+        errors = (http.client.IncompleteRead(b'{', 99), http.client.BadStatusLine('garbage'), http.client.LineTooLong('header line'))
+        for error in errors:
+            for stage in ('urlopen', 'read'):
+                with self.subTest(error=type(error).__name__, stage=stage):
+                    response = mock.MagicMock()
+                    response.__enter__.return_value.read.side_effect = error
+                    stub = {'side_effect': error} if stage == 'urlopen' else {'return_value': response}
+                    with mock.patch.object(passage_brief.urllib.request, 'urlopen', **stub), \
+                            mock.patch.object(sys, 'argv', ['passage_brief.py']), contextlib.redirect_stdout(io.StringIO()) as out, \
+                            contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+                        passage_brief.main()
+                    self.assertEqual((cm.exception.code, out.getvalue()), (2, ''))
+                    self.assertIn('no verdict', err.getvalue())
+
+
+class TestWeatherWindow(unittest.TestCase):
+    """The verdict covers the hours from now, however late in the day the brief is run."""
+
+    @staticmethod
+    def open_meteo(api_now, gale_at=None):
+        """A fetcher that lays out its series like Open-Meteo, calm except for a gale at one hour."""
+        def fetch(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+            hour = api_now.replace(minute=0, second=0, microsecond=0)
+            if 'forecast_hours' in q:
+                first = hour - timedelta(hours=int(q.get('past_hours', 0)))
+                n = int(q.get('past_hours', 0)) + int(q['forecast_hours'])
+            else:  # forecast_days counts whole days from 00:00 UTC
+                first, n = hour.replace(hour=0), 24 * int(q['forecast_days'])
+            hourly = forecast(n)['hourly']
+            hourly['time'] = hour_stamps(first, n)
+            if gale_at is not None and gale_at.strftime('%Y-%m-%dT%H:%M') in hourly['time']:
+                i = hourly['time'].index(gale_at.strftime('%Y-%m-%dT%H:%M'))
+                hourly['wind_gusts_10m'][i], hourly['wave_height'][i] = 55.0, 3.5
+            return {'hourly': hourly}
+        return fetch
+
+    def brief(self, now, hours, gale_at=None, api_now=None):
+        return passage_brief.fetch_brief('x', 43.5, 16.4, hours, fetcher=self.open_meteo(api_now or now, gale_at), now=now)
+
+    def test_gale_after_midnight(self) -> None:
+        now = datetime(2026, 12, 22, 22, 0, tzinfo=timezone.utc)
+        res = self.brief(now, 24, gale_at=now + timedelta(hours=3))
+        self.assertEqual((res['verdict'], res['max_gust_kt'], res['max_wave_m']), ('NO-GO', 55.0, 3.5))
+
+    def test_window_is_exactly_the_hours_ahead(self) -> None:
+        # Every window length, at the start, middle and end of early and late hours.
+        for hours in range(1, 121):
+            for hh, mm in ((0, 0), (14, 22), (23, 59)):
+                now = datetime(2026, 12, 31, hh, mm, tzinfo=timezone.utc)
+                first = now.replace(minute=0)
+                last = first + timedelta(hours=hours + (mm > 0))
+                for offset, verdict in ((-1, 'GO'), (0, 'NO-GO'), (None, 'NO-GO'), (1, 'GO')):
+                    gale = last if offset is None else (first if offset <= 0 else last) + timedelta(hours=offset)
+                    with self.subTest(hours=hours, now=now, gale=gale):
+                        self.assertEqual(self.brief(now, hours, gale)['verdict'], verdict)
+
+    def test_hour_rolls_over_during_the_request(self) -> None:
+        now = datetime(2026, 12, 22, 14, 59, 59, tzinfo=timezone.utc)
+        for hours in (1, 24, 120):
+            for api_now in (now + timedelta(seconds=2), now - timedelta(minutes=59)):
+                with self.subTest(hours=hours, api_now=api_now):
+                    self.assertEqual(self.brief(now, hours, api_now=api_now)['verdict'], 'GO')
+
+    def test_computer_clock_error(self) -> None:
+        # Two hours off either way gives no verdict; less than that can shift the window, as SPEC.md states.
+        now = datetime(2026, 12, 22, 14, 22, tzinfo=timezone.utc)
+        for hours in (1, 24, 120):
+            for error in (-2, 2):
+                with self.subTest(hours=hours, error=error), self.assertRaises(ValueError):
+                    self.brief(now + timedelta(hours=error), hours, api_now=now)
+            with self.subTest(hours=hours, error=-1):
+                slow = self.brief(now - timedelta(hours=1), hours, gale_at=now.replace(minute=0) - timedelta(hours=1), api_now=now)
+                self.assertEqual(slow['verdict'], 'NO-GO')
+
+    def test_series_that_misses_the_window_gives_no_verdict(self) -> None:
+        now = datetime(2026, 12, 22, 14, 22, tzinfo=timezone.utc)
+        for drift in (-3, 3, -48, 48):
+            with self.subTest(drift=drift), self.assertRaises(ValueError):
+                self.brief(now, 24, api_now=now + timedelta(hours=drift))
+
+
+class TestCpaRanges(unittest.TestCase):
+    CPA = TestInvalidInputRejected.CPA
+
+    def test_out_of_range_rejected(self) -> None:
+        for who in ('own', 'tgt'):
+            for key, value in [('lat', 91.0), ('lat', -90.5), ('lat', 435.33), ('lon', 181.0), ('lon', -180.5),
+                               ('sog_kt', 102.3), ('sog_kt', -1.0), ('cog_deg', 360.0), ('cog_deg', -1.0)]:
+                with self.subTest(who=who, key=key, value=value), self.assertRaises(ValueError):
+                    cpa.compute_cpa_tcpa(**{**self.CPA, f'{who}_{key}': value})
+
+    def test_parallel_course_classified_by_distance(self) -> None:
+        # Same course and speed: range never changes, TCPA is 0, so CPA alone decides.
+        for offset_nm, risk in [(0.044, 'CRITICAL'), (0.4, 'WARNING'), (0.8, 'MONITOR'), (1.5, 'CLEAR')]:
+            for cog in (0.0, 90.0, 217.0):
+                with self.subTest(offset_nm=offset_nm, cog=cog):
+                    res = cpa.compute_cpa_tcpa(43.5, 16.4, 8, cog, 43.5 + offset_nm / 60, 16.4, 8, cog)
+                    self.assertEqual((res['risk'], res['tcpa_min'], res['closing']), (risk, 0.0, False))
+
+    def test_abeam_at_cpa_now(self) -> None:
+        # Same course, different speed, exactly abeam: TCPA 0 despite floating-point noise in either direction.
+        for cog, dlat, dlon in [(0.0, 0.0, 0.001), (90.0, 0.001, 0.0), (90.0, -0.001, 0.0), (180.0, 0.0, 0.001), (270.0, 0.001, 0.0)]:
+            for tgt_sog in (6.0, 10.0):
+                with self.subTest(cog=cog, dlat=dlat, tgt_sog=tgt_sog):
+                    res = cpa.compute_cpa_tcpa(43.5, 16.4, 8, cog, 43.5 + dlat, 16.4 + dlon, tgt_sog, cog)
+                    self.assertEqual((res['risk'], res['tcpa_min']), ('CRITICAL', 0.0))
+
+    def test_antimeridian(self) -> None:
+        for own_lon, tgt_lon in [(179.999, -179.999), (-179.999, 179.999)]:
+            res = cpa.compute_cpa_tcpa(0.0, own_lon, 0, 0, 0.0, tgt_lon, 0, 0)
+            self.assertEqual((res['range_nm'], res['risk']), (0.12, 'CRITICAL'))
+
+    def test_cli_labels_parallel_target_steady(self) -> None:
+        r = run_script(['skills/ais-cpa-tcpa/scripts/cpa.py', '--own-lat', '43.5', '--own-lon', '16.4', '--own-sog', '8',
+                        '--own-cog', '0', '--tgt-lat', '43.5', '--tgt-lon', '16.401', '--tgt-sog', '8', '--tgt-cog', '0'])
+        self.assertIn('CRITICAL (steady)', r.stdout)
+
+
+class TestNmeaInvalid(unittest.TestCase):
+    SCRIPT = 'skills/nmea-signalk-debug/scripts/nmea_debug.py'
+
+    @staticmethod
+    def sentence(body: str) -> str:
+        return f'${body}*{nmea_debug.nmea_checksum(body)}'
+
+    def test_malformed_rejected(self) -> None:
+        rmc = 'GPRMC,123519,A,4330.486,N,01626.412,E,7.4,142.0,171226,003.1,E'
+        bodies = ['', 'GPHDT', 'GPHDT,27x,T', 'GPHDT,nan,T', 'GPHDT,inf,T', 'GPHDT,361,T', 'GPDBT,1,f,-2,M',
+                  'IIMWV,400,R,10,N,A', 'IIMWV,40,X,10,N,A', 'IIMWV,40,R,-1,N,A', 'IIMWV,40,R,10,Z,A', 'GPRMC,123519,A',
+                  rmc.replace('4330.486', 'x.5'), rmc.replace('4330.486', '4375.000'), rmc.replace('4330.486', '9130.000'),
+                  rmc.replace(',N,', ',Q,'), rmc.replace('01626.412', '18100.000'), rmc.replace(',7.4,', ',-7.4,'),
+                  'GPTXT,é']
+        for s in ['GPHDT,274.07,T*03', *map(self.sentence, bodies)]:
+            with self.subTest(s), self.assertRaises(ValueError):
+                nmea_debug.parse_nmea0183(s)
+
+    def test_cli_clean_errors(self) -> None:
+        for argv in (['--nmea', 'GPHDT,274.07,T*03'], ['--nmea', '$GPHDT,27x,T*00'], ['--nmea', '$GPHDT,nan,T*00'],
+                     ['--nmea', ''], ['--pgn', '1'], ['--pgn', '130306', '--nmea', '$GPHDT,1,T*00']):
+            with self.subTest(argv=argv):
+                r = run_script([self.SCRIPT, *argv])
+                self.assertEqual((r.returncode, r.stdout), (2, ''), r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+
+    def test_valid_sentences_still_decode(self) -> None:
+        for body in ('GPHDT,274.07,T', 'GPHDT,,T', 'IIMWV,40,T,10,M,V', 'GPRMC,123519,V,,,,,,,171226,,', 'SDDBT,,f,,M,,F',
+                     'PUBX,00,1', 'GPGGA,1'):
+            with self.subTest(body):
+                self.assertTrue(nmea_debug.parse_nmea0183(self.sentence(body))['checksum_valid'])
+
+
+class TestColregsSignalInput(unittest.TestCase):
+    def test_signal_lookup_still_validates_bearing(self) -> None:
+        r = run_script(['skills/colregs-verifier/scripts/colregs.py', '--signal', '1-short', '--relative-bearing', 'nan'])
+        self.assertEqual((r.returncode, r.stdout), (2, ''), r.stderr)
+
+
+class TestExhaustive(unittest.TestCase):
+    """Bounded machine checks of the SPEC invariants over every combination of a fixed grid."""
+
+    def test_cpa_risk_matches_documented_thresholds(self) -> None:
+        offsets = (-0.02, -0.007, -0.001, 0.0, 0.001, 0.007, 0.02)
+        courses = (0, 45, 90, 180, 270, 315)
+        checked = 0
+        for dlat, dlon, s1, c1, s2, c2 in itertools.product(offsets, offsets, (0, 8), courses, (0, 8, 14), courses):
+            r = cpa.compute_cpa_tcpa(43.5, 16.4, s1, c1, 43.5 + dlat, 16.4 + dlon, s2, c2)
+            d, t = r['cpa_nm'], r['tcpa_min']
+            # reported values are rounded: skip the few cases sitting on a threshold
+            if any(abs(d - x) <= 0.001 for x in (0.25, 0.5, 1.0)) or any(abs(t - x) <= 0.01 for x in (15.0, 30.0)):
+                continue
+            if t < 0 or d > 1.0:
+                want = 'CLEAR'
+            elif d <= 0.25 and t <= 15:
+                want = 'CRITICAL'
+            elif d <= 0.5 and t <= 30:
+                want = 'WARNING'
+            else:
+                want = 'MONITOR'
+            self.assertEqual(r['risk'], want, (dlat, dlon, s1, c1, s2, c2, r))
+            checked += 1
+        self.assertGreater(checked, 10000)
+
+    def test_nmea_parser_rejects_cleanly_or_emits_strict_json(self) -> None:
+        values = ('', 'A', 'N', 'E', '1', '-1', 'nan', 'inf', '1e999', '4330.5', '.', '999999')
+        for kind, n in (('HDT', 1), ('DBT', 3), ('MWV', 5), ('RMC', 9)):
+            for i, j in itertools.product(range(n), repeat=2):
+                for a, b in itertools.product(values, repeat=2):
+                    fields = [''] * n
+                    fields[i], fields[j] = a, b
+                    try:
+                        res = nmea_debug.parse_nmea0183(f'$GP{kind},' + ','.join(fields))
+                    except ValueError:
+                        continue
+                    json.dumps(res, allow_nan=False)
 
 
 class TestGrowthScoring(unittest.TestCase):

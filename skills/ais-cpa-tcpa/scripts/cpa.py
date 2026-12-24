@@ -19,8 +19,22 @@ def compute_cpa_tcpa(
     tgt_sog_kt: float,
     tgt_cog_deg: float,
 ) -> dict[str, Any]:
+    inputs = (own_lat, own_lon, own_sog_kt, own_cog_deg, tgt_lat, tgt_lon, tgt_sog_kt, tgt_cog_deg)
+    if not all(math.isfinite(v) for v in inputs):
+        raise ValueError('all positions, speeds and courses must be finite')
+    for who, lat, lon, sog, cog in (('own', own_lat, own_lon, own_sog_kt, own_cog_deg),
+                                    ('target', tgt_lat, tgt_lon, tgt_sog_kt, tgt_cog_deg)):
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError(f'{who} position out of range (AIS 91/181 means not available)')
+        if not 0 <= sog < 102.3:
+            raise ValueError(f'{who} speed must be within [0, 102.3) kt (AIS 102.3 means not available)')
+        if not 0 <= cog < 360:
+            raise ValueError(f'{who} course must be within [0, 360) (AIS 360 means not available)')
     mean_lat_rad = math.radians((own_lat + tgt_lat) / 2.0)
-    dx_nm = (tgt_lon - own_lon) * NM_PER_DEG_LAT * math.cos(mean_lat_rad)
+    dlon = tgt_lon - own_lon
+    if abs(dlon) > 180.0:  # shorter way round, across the antimeridian
+        dlon -= math.copysign(360.0, dlon)
+    dx_nm = dlon * NM_PER_DEG_LAT * math.cos(mean_lat_rad)
     dy_nm = (tgt_lat - own_lat) * NM_PER_DEG_LAT
     range_nm = math.hypot(dx_nm, dy_nm)
     bearing_deg = (math.degrees(math.atan2(dx_nm, dy_nm)) + 360.0) % 360.0
@@ -36,26 +50,25 @@ def compute_cpa_tcpa(
     rvy = tvy - ovy
     rv2 = rvx * rvx + rvy * rvy
 
-    if rv2 < 1e-9:
-        tcpa_min = 0.0
-        cpa_nm = range_nm
-        closing = False
+    steady = rv2 < 1e-9  # same velocity: the range never changes
+    tcpa_hr = 0.0 if steady else -(dx_nm * rvx + dy_nm * rvy) / rv2
+    if abs(tcpa_hr) < 1e-6:  # at CPA now; absorbs floating-point noise around zero
+        tcpa_hr = 0.0
+    tcpa_min = tcpa_hr * 60.0
+    closing = tcpa_hr > 0.0
+    if tcpa_hr >= 0.0:
+        cpa_nm = math.hypot(dx_nm + rvx * tcpa_hr, dy_nm + rvy * tcpa_hr)
     else:
-        tcpa_hr = -(dx_nm * rvx + dy_nm * rvy) / rv2
-        tcpa_min = tcpa_hr * 60.0
-        closing = tcpa_hr > 0.0
-        if closing:
-            cx = dx_nm + rvx * tcpa_hr
-            cy = dy_nm + rvy * tcpa_hr
-            cpa_nm = math.hypot(cx, cy)
-        else:
-            cpa_nm = range_nm
+        cpa_nm = range_nm
 
-    if closing and cpa_nm <= 0.25 and tcpa_min <= 15.0:
+    if not all(math.isfinite(v) for v in (range_nm, rv2, tcpa_min, cpa_nm)):
+        raise ValueError('result is not finite; inputs out of range')
+
+    if tcpa_min >= 0.0 and cpa_nm <= 0.25 and tcpa_min <= 15.0:
         risk = 'CRITICAL'
-    elif closing and cpa_nm <= 0.50 and tcpa_min <= 30.0:
+    elif tcpa_min >= 0.0 and cpa_nm <= 0.50 and tcpa_min <= 30.0:
         risk = 'WARNING'
-    elif closing and cpa_nm <= 1.00:
+    elif tcpa_min >= 0.0 and cpa_nm <= 1.00:
         risk = 'MONITOR'
     else:
         risk = 'CLEAR'
@@ -85,11 +98,15 @@ def main() -> None:
     p.add_argument('--json', action='store_true')
     args = p.parse_args()
 
-    res = compute_cpa_tcpa(args.own_lat, args.own_lon, args.own_sog, args.own_cog, args.tgt_lat, args.tgt_lon, args.tgt_sog, args.tgt_cog)
+    try:
+        res = compute_cpa_tcpa(args.own_lat, args.own_lon, args.own_sog, args.own_cog, args.tgt_lat, args.tgt_lon, args.tgt_sog, args.tgt_cog)
+    except ValueError as e:
+        p.error(str(e))
     if args.json:
         print(json.dumps(res, indent=2))
         return
-    print(f'Risk:             {res["risk"]} ({"closing" if res["closing"] else "opening"})')
+    state = 'closing' if res['closing'] else ('steady' if res['relative_speed_kt'] == 0 else 'opening')
+    print(f'Risk:             {res["risk"]} ({state})')
     print(f'Current range:    {res["range_nm"]} NM @ {res["true_bearing_deg"]}°T (rel {res["relative_bearing_deg"]}°)')
     print(f'CPA / TCPA:       {res["cpa_nm"]} NM in {res["tcpa_min"]} min (rel speed {res["relative_speed_kt"]} kt)')
 

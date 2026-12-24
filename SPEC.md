@@ -17,6 +17,37 @@ Growth is **product-first**: earn stars, forks, and usage by making every skill 
 
 10+ verified skills covering Adriatic weather passage briefs, COLREGs verification, anchorage scope & swing clearance, AIS CPA/TCPA, NMEA 2000/Signal K decoding, radar/thermal horizon, tide rule of twelfths, dead reckoning, fuel endurance, and vertical-angle distance off. All calculators reject invalid or non-finite inputs cleanly, emit finite JSON, and enforce frontmatter `name:` matching their directory.
 
+## Safety rules
+
+Invalid input gets no verdict: the CLI exits 2 with a message and prints no result. What counts as invalid:
+
+- `adriatic-weather-passage`: only one of `--lat`/`--lon`; `--place` together with coordinates; a position outside [-90, 90] × [-180, 180] or non-finite; `--hours` outside 1..120; a network failure, including a truncated or malformed HTTP response; or a forecast that lacks any hour of the window (below) for wind speed, gusts, direction, wave height or period (empty, null, short, negative, non-finite, too large for a float or not a JSON number, such as `true`), or whose time stamps repeat or are not strings. Missing data is never read as calm.
+- `anchorage-scope-swing`: non-finite input or results, zero or negative depth and LOA, negative wind or hazard distance. A missing hazard distance is allowed; negative bow height and tide rise count as zero.
+- `colregs-verifier`: a non-finite relative bearing, also with `--signal`.
+- `ais-cpa-tcpa`: latitude outside [-90, 90], longitude outside [-180, 180], SOG outside [0, 102.3), COG outside [0, 360), or any non-finite value. This excludes the AIS "not available" values.
+- `nmea-signalk-debug`: no `$`/`!` or address field, non-ASCII text, a truncated RMC, MWV, HDT or DBT sentence, a malformed, non-finite or out-of-range decoded field, an unknown PGN, or both `--nmea` and `--pgn`. A wrong checksum is not an error: it is the result (`checksum_valid: false`).
+- `radar-thermal-horizon`: non-finite or negative heights.
+- `dead-reckoning-fix`: non-finite input or results, latitude outside (-90, 90), longitude outside [-180, 180], negative speed or hours, only one observed coordinate, or a track that passes a pole. A DR latitude that rounds to ±90 at 5 decimals (within about 0.6 m of a pole) is rejected too, so every reported `dr_lat` is inside (-90, 90). Set and drift are rejected for zero hours, or when the DR track spans 180° of longitude or more (the inverse takes the shorter way round). `set_deg` is in [0, 360), never 360.0.
+- `tide-rule-of-twelfths`: non-finite input or results, a duration of zero or less, high water below low water, or elapsed time outside 0..duration.
+- `fuel-range-endurance`: non-finite input or results, negative fuel or speed, a burn rate of zero or less, or a reserve fraction outside [0, 1) (default 1/3).
+- `distance-off-dip`: non-finite input or results, negative eye height, object height of zero or less, a vertical angle outside (0, 90), or an angle so small that the tangent underflows to zero.
+
+## Weather window
+
+A brief for `--hours N` run at time T (UTC) covers every hourly forecast value from the current hour (T rounded down) to the first full hour at or after T + N. Values are selected by their time stamps, so hours already passed (before the current hour) and hours beyond the window never affect the verdict, and a series that does not contain the whole window gives no verdict. Both Open-Meteo requests ask for `past_hours=1` and `forecast_hours=N+2`, which covers the window even if the hour rolls over during the request. The window is computed from the computer's clock: a clock wrong by two hours or more gives no verdict, while a smaller error can still give one, for a window shifted by that error. `tests/` checks the window edges for every N in 1..120.
+
+## CPA classification
+
+`CRITICAL`: CPA ≤ 0.25 NM and 0 ≤ TCPA ≤ 15 min. `WARNING`: CPA ≤ 0.50 NM and 0 ≤ TCPA ≤ 30 min. `MONITOR`: CPA ≤ 1.00 NM and TCPA ≥ 0. Otherwise `CLEAR`. TCPA within 1e-6 h of zero counts as zero, so parallel-course and abeam-at-CPA targets are classified by current range. Longitude differences take the shorter way round the antimeridian.
+
+## Documented examples
+
+Every `python3 skills/...` command in a `bash` block of `README.md` or a `SKILL.md` runs successfully. A `text` block directly after a command is its exact output, except for the live weather brief. NMEA example sentences carry valid checksums. `tests/` enforces this, and that every skill script runs `--help` successfully; weather commands run there with the network stubbed. It also checks the CPA thresholds and the NMEA parser over every combination of a fixed input grid.
+
+## Development environment
+
+`flake.nix` (pinned by `flake.lock`) provides Python 3, GNU Make and CA certificates. `make prove` runs the unit tests and CLI smoke checks.
+
 ## Quality & Outcome-Weighted Growth Metric (`maritime_skills_score`, 0-100)
 
 `tools/jinni_growth.py` outputs a single finite float on the final line of stdout plus `__JINNI_METRICS__`:
