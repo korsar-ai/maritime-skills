@@ -9,8 +9,10 @@ Use this skill for deterministic calculations; never do this arithmetic mentally
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/distance-off-dip/scripts/dist_off.py --object-height-m 30 --vertical-angle-deg 1.0 --eye-height-m 4 --json
+python3 scripts/dist_off.py --object-height-m 30 --vertical-angle-deg 1.0 --eye-height-m 4 --json
 ```
 
 ## Rules

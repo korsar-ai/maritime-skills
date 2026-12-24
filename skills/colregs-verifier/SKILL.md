@@ -9,18 +9,20 @@ Never guess maritime right-of-way from memory alone. Run the deterministic verif
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
 # Power-driven crossing (target 45° on your starboard bow):
-python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 45
+python3 scripts/colregs.py --own power --target power --relative-bearing 45
 
 # Rule 18 hierarchy (sailing vs restricted in ability to maneuver):
-python3 skills/colregs-verifier/scripts/colregs.py --own sailing --target ram
+python3 scripts/colregs.py --own sailing --target ram
 
 # Sailing vessels (Rule 12):
-python3 skills/colregs-verifier/scripts/colregs.py --own sailing --target sailing --own-tack port --target-tack starboard
+python3 scripts/colregs.py --own sailing --target sailing --own-tack port --target-tack starboard
 
 # Sound signal lookup:
-python3 skills/colregs-verifier/scripts/colregs.py --signal 5-short
+python3 scripts/colregs.py --signal 5-short
 ```
 
 ## Safety Disclaimer

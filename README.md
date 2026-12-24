@@ -21,6 +21,7 @@ Or install directly into a local skills directory:
 
 ```bash
 git clone https://github.com/korsar-ai/maritime-skills.git
+mkdir -p ~/.claude/skills ~/.agents/skills
 cp -R maritime-skills/skills/* ~/.claude/skills/       # Claude Code
 cp -R maritime-skills/skills/* ~/.agents/skills/       # Codex / Antigravity / Cursor
 ```
@@ -106,7 +107,7 @@ Run the deterministic unit suite and CLI smoke checks:
 
 ```bash
 nix develop      # optional: pinned Python 3, make and CA certificates
-make test        # unit tests, including every documented command
+make test        # unit tests, including every documented command and the manual install
 make e2e         # CLI smoke run of the offline skills
 make prove       # both
 ```

@@ -9,8 +9,10 @@ Use this skill to compute minimum safe anchor rode length and worst-case 360° s
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/anchorage-scope-swing/scripts/anchorage.py \
+python3 scripts/anchorage.py \
   --depth-m 6.5 --bow-height-m 1.4 --tide-rise-m 0.5 --loa-m 12.5 \
   --wind-kt 24 --rode chain --bottom sand --hazard-dist-m 55
 ```

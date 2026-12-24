@@ -8,11 +8,14 @@ import io
 import itertools
 import json
 import math
+import os
 import re
 import runpy
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -346,20 +349,21 @@ class TestJsonCli(unittest.TestCase):
 
 
 def documented_commands():
-    """Every `python3 skills/...` command in the bash blocks of README.md and the SKILL.md files.
+    """Every documented command: `python3 skills/...` in README.md, `python3 scripts/...` in each SKILL.md.
 
     Yields (file name, argv after `python3`, the `text` block that directly follows the bash block or None).
     """
     for doc in [ROOT / 'README.md', *sorted(SKILLS_DIR.glob('*/SKILL.md'))]:
         text = doc.read_text(encoding='utf-8')
+        prefix = 'python3 skills/' if doc.name == 'README.md' else 'python3 scripts/'
         for m in re.finditer(r'^```bash\n(.*?)^```\n(?:```text\n(.*?)^```\n)?', text, re.M | re.S):
             for line in m.group(1).replace('\\\n', ' ').splitlines():
-                if line.startswith('python3 skills/'):
+                if line.startswith(prefix):
                     yield doc.relative_to(ROOT).as_posix(), shlex.split(line, comments=True)[1:], m.group(2)
 
 
-def run_script(argv):
-    return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=ROOT, check=False)
+def run_script(argv, cwd=ROOT):
+    return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=cwd, check=False)
 
 
 def hour_stamps(first, n):
@@ -373,7 +377,7 @@ def forecast(n=123, **override):
     return {'hourly': {'time': hour_stamps(first.replace(minute=0), n), **{k: [v] * n for k, v in values.items()}, **override}}
 
 
-def run_weather(argv, payload):
+def run_weather(argv, payload, script=SKILLS_DIR / 'adriatic-weather-passage/scripts/passage_brief.py'):
     """Run the weather CLI in-process with the network stubbed; return (exit code, stdout, stderr, requested URLs)."""
     urls, code = [], 0
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
@@ -382,7 +386,7 @@ def run_weather(argv, payload):
         urls.append(req.full_url)
         return io.BytesIO(body)
 
-    path = str(SKILLS_DIR / 'adriatic-weather-passage/scripts/passage_brief.py')
+    path = str(script)
     with mock.patch('urllib.request.urlopen', side_effect=urlopen), mock.patch.object(sys, 'argv', [path, *argv]), \
             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
         try:
@@ -393,14 +397,40 @@ def run_weather(argv, payload):
 
 
 class TestDocumentedCommands(unittest.TestCase):
+    """README commands run from the repository root; SKILL.md commands run from a lone copy of their skill folder."""
+
     WEATHER = 'passage_brief.py'
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.alone = {}
+        for sdir in sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir()):
+            # one parent per skill, so that no sibling skill is reachable by a relative path
+            cls.alone[sdir.name] = Path(tmp.name) / f'only-{sdir.name}' / sdir.name
+            shutil.copytree(sdir, cls.alone[sdir.name], ignore=shutil.ignore_patterns('__pycache__'))
+
+    def cwd_for(self, doc: str) -> Path:
+        return ROOT if doc == 'README.md' else self.alone[Path(doc).parent.name]
 
     def test_every_documented_command_is_found(self) -> None:
         docs = [ROOT / 'README.md', *SKILLS_DIR.glob('*/SKILL.md')]
-        mentioned = sum(len(re.findall(r'^\s*python3 skills/', d.read_text(encoding='utf-8'), re.M)) for d in docs)
-        found = len(list(documented_commands()))
-        self.assertEqual(found, mentioned)
-        self.assertGreaterEqual(found, 19)
+        mentioned = sum(len(re.findall(r'^\s*python3 (?:skills|scripts)/', d.read_text(encoding='utf-8'), re.M)) for d in docs)
+        found = list(documented_commands())
+        self.assertEqual(len(found), mentioned)
+        self.assertGreaterEqual(len(found), 19)
+        self.assertEqual({doc for doc, _, _ in found}, {d.relative_to(ROOT).as_posix() for d in docs})
+
+    def test_skill_md_paths_are_relative_to_the_skill(self) -> None:
+        for name in self.alone:
+            with self.subTest(name):
+                text = (SKILLS_DIR / name / 'SKILL.md').read_text(encoding='utf-8')
+                self.assertNotIn('skills/', text)
+                commands = re.findall(r'^\s*(python\S* \S+)', text, re.M)
+                self.assertTrue(commands)
+                self.assertTrue(all(c.startswith('python3 scripts/') for c in commands), commands)
+                self.assertIn("Paths are relative to this skill's folder", text)
 
     def test_offline_commands_succeed(self) -> None:
         nmea = 0
@@ -408,7 +438,7 @@ class TestDocumentedCommands(unittest.TestCase):
             if argv[0].endswith(self.WEATHER):
                 continue
             with self.subTest(doc=doc, argv=argv):
-                r = run_script(argv)
+                r = run_script(argv, self.cwd_for(doc))
                 self.assertEqual(r.returncode, 0, r.stderr)
                 if '--nmea' in argv:
                     nmea += 1
@@ -421,7 +451,9 @@ class TestDocumentedCommands(unittest.TestCase):
             if not argv[0].endswith(self.WEATHER):
                 continue
             with self.subTest(doc=doc, argv=argv):
-                code, out, err, _ = run_weather(argv[1:], forecast())
+                script = self.cwd_for(doc) / argv[0]
+                self.assertTrue(script.is_file(), script)
+                code, out, err, _ = run_weather(argv[1:], forecast(), script)
                 self.assertEqual(code, 0, err)
                 self.assertIn('map.korsar.ai', out)
                 ran += 1
@@ -436,6 +468,29 @@ class TestDocumentedCommands(unittest.TestCase):
                 self.assertEqual(run_script(argv).stdout, expected)
                 compared += 1
         self.assertGreaterEqual(compared, 3)
+
+
+class TestReadmeInstall(unittest.TestCase):
+    def test_manual_install_on_a_fresh_home(self) -> None:
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        blocks = [b for b in re.findall(r'^```bash\n(.*?)^```\n', readme, re.M | re.S) if 'git clone' in b]
+        self.assertEqual(len(blocks), 1)
+        # the clone is replaced by a local copy, so the test needs no network
+        script, clones = re.subn(r'^git clone .*$', ':', blocks[0], flags=re.M)
+        self.assertEqual(clones, 1)
+        names = sorted(p.name for p in SKILLS_DIR.iterdir() if p.is_dir())
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'home'
+            home.mkdir()
+            shutil.copytree(SKILLS_DIR, Path(tmp) / 'maritime-skills/skills', ignore=shutil.ignore_patterns('__pycache__'))
+            for attempt in ('fresh', 'again'):
+                with self.subTest(attempt):
+                    r = subprocess.run(['bash', '-e', '-c', script], cwd=tmp, env={**os.environ, 'HOME': str(home)},
+                                       capture_output=True, text=True, check=False)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    for dest in ('.claude/skills', '.agents/skills'):
+                        self.assertEqual(sorted(p.name for p in (home / dest).iterdir()), names)
+                        self.assertTrue(all((home / dest / n / 'SKILL.md').is_file() for n in names))
 
 
 class TestInvalidInputRejected(unittest.TestCase):
