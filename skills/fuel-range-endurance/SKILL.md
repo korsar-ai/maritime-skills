@@ -9,8 +9,10 @@ Use this skill for deterministic calculations; never do this arithmetic mentally
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/fuel-range-endurance/scripts/fuel.py --fuel 100 --burn-per-h 10 --speed-kt 6 --json
+python3 scripts/fuel.py --fuel 100 --burn-per-h 10 --speed-kt 6 --json
 ```
 
 ## Rules

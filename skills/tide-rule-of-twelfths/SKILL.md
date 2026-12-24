@@ -9,8 +9,10 @@ Use this skill for deterministic calculations; never do this arithmetic mentally
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/tide-rule-of-twelfths/scripts/tide.py --low-water-m 0.5 --high-water-m 3.5 --duration-h 6 --elapsed-h 3 --json
+python3 scripts/tide.py --low-water-m 0.5 --high-water-m 3.5 --duration-h 6 --elapsed-h 3 --json
 ```
 
 ## Rules

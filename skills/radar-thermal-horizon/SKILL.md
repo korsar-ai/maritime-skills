@@ -9,8 +9,10 @@ Use this skill to compute exact geometric & refracted line-of-sight range when m
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/radar-thermal-horizon/scripts/horizon.py --sensor-height-m 3.5 --target-height-m 1.2
+python3 scripts/horizon.py --sensor-height-m 3.5 --target-height-m 1.2
 ```
 
 ## Formulas Used

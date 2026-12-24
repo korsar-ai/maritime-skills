@@ -9,8 +9,10 @@ Use this skill for deterministic vector math between two moving vessels — neve
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/ais-cpa-tcpa/scripts/cpa.py \
+python3 scripts/cpa.py \
   --own-lat 43.5000 --own-lon 16.4000 --own-sog 8.0 --own-cog 180 \
   --tgt-lat 43.4500 --tgt-lon 16.4400 --tgt-sog 10.0 --tgt-cog 315
 ```

@@ -8,7 +8,7 @@ Growth is **product-first**: earn stars, forks, and usage by making every skill 
 
 ## Structure
 
-- `skills/<skill-name>/SKILL.md` — YAML frontmatter (`name`, `description`) and concise agent instructions invoking the bundled CLI.
+- `skills/<skill-name>/SKILL.md` — YAML frontmatter (`name`, `description`) and concise agent instructions invoking the bundled CLI. Each skill folder is self-contained: its commands are written `python3 scripts/<script>.py`, relative to that folder, so they work wherever the folder is installed. `SKILL.md` says so.
 - `skills/<skill-name>/scripts/*.py` — Pure Python 3 stdlib CLI tools supporting `--help` and `--json` output.
 - `tests/test_skills.py` — Deterministic unit, geometry, checksum, and metadata validation tests (`make test`, `make e2e`, `make prove`).
 - `tools/jinni_growth.py` — Daily verification and adoption telemetry loop (`make iteration`).
@@ -42,7 +42,7 @@ A brief for `--hours N` run at time T (UTC) covers every hourly forecast value f
 
 ## Documented examples
 
-Every `python3 skills/...` command in a `bash` block of `README.md` or a `SKILL.md` runs successfully. A `text` block directly after a command is its exact output, except for the live weather brief. NMEA example sentences carry valid checksums. `tests/` enforces this, and that every skill script runs `--help` successfully; weather commands run there with the network stubbed. It also checks the CPA thresholds and the NMEA parser over every combination of a fixed input grid.
+Every `python3 skills/...` command in a `bash` block of `README.md` runs successfully from the repository root, and every `python3 scripts/...` command in a `bash` block of a `SKILL.md` runs successfully from a copy of that skill folder alone. A `text` block directly after a command is its exact output, except for the live weather brief. NMEA example sentences carry valid checksums. `tests/` enforces this, and that every skill script runs `--help` successfully; weather commands run there with the network stubbed. The README's manual install lines succeed on an empty home directory, and its copy commands succeed again over an existing install, putting every skill in `~/.claude/skills` and `~/.agents/skills` (the test replaces `git clone` with a local copy). It also checks the CPA thresholds and the NMEA parser over every combination of a fixed input grid.
 
 ## Development environment
 

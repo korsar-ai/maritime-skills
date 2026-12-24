@@ -13,10 +13,12 @@ Use this skill whenever a skipper, navigator, or maritime agent needs a live sea
 
 ## Command
 
+Paths are relative to this skill's folder (the one holding this `SKILL.md`); from elsewhere, prefix them with that folder.
+
 ```bash
-python3 skills/adriatic-weather-passage/scripts/passage_brief.py --place split --hours 24
+python3 scripts/passage_brief.py --place split --hours 24
 # Or custom coordinates:
-python3 skills/adriatic-weather-passage/scripts/passage_brief.py --lat 43.5081 --lon 16.4402 --hours 24
+python3 scripts/passage_brief.py --lat 43.5081 --lon 16.4402 --hours 24
 ```
 
 ## Output Rules
