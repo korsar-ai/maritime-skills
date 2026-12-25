@@ -10,7 +10,27 @@ Built by [Korsar](https://korsar.ai/sentinel) · Live Adriatic charts & telemetr
 
 ## Install (1 line)
 
-Works with **Claude Code**, **Codex**, **Cursor**, **Antigravity**, and any agent supporting the open `SKILL.md` format:
+In **Claude Code** (2.1.292 or later), install all the skills as one plugin:
+
+```bash
+claude plugin install maritime-skills --marketplace korsar-ai/maritime-skills
+```
+
+On an older Claude Code, use two commands:
+
+```bash
+claude plugin marketplace add korsar-ai/maritime-skills
+claude plugin install maritime-skills@korsar-maritime
+```
+
+Plugin skills are named `maritime-skills:<skill>`. If you already copied them into `~/.claude/skills`, remove those copies, or each skill appears twice. To update later:
+
+```bash
+claude plugin marketplace update korsar-maritime
+claude plugin update maritime-skills@korsar-maritime
+```
+
+For **Codex**, **Cursor**, **Antigravity**, and any other agent supporting the open `SKILL.md` format:
 
 ```bash
 # Universal Agent Skills CLI (skills.sh)

@@ -493,6 +493,51 @@ class TestReadmeInstall(unittest.TestCase):
                         self.assertTrue(all((home / dest / n / 'SKILL.md').is_file() for n in names))
 
 
+class TestPluginManifest(unittest.TestCase):
+    """The repository is a Claude Code plugin marketplace offering itself as one plugin."""
+
+    def load(self, name: str) -> dict:
+        return json.loads((ROOT / '.claude-plugin' / name).read_text(encoding='utf-8'))
+
+    def assert_text(self, value) -> None:
+        self.assertIsInstance(value, str)
+        self.assertTrue(value.strip())
+
+    def test_manifests(self) -> None:
+        market, plugin = self.load('marketplace.json'), self.load('plugin.json')
+        self.assertEqual(len(market['plugins']), 1)
+        entry = market['plugins'][0]
+        self.assertEqual((entry['name'], entry['source']), (plugin['name'], './'))
+        # a string where an object is expected still installs, but `claude plugin validate` rejects it
+        for owner in (market['owner'], plugin['author']):
+            self.assertIsInstance(owner, dict)
+            self.assert_text(owner['name'])
+        for value in (market['name'], market['description'], entry['description'],
+                      *(plugin[k] for k in ('name', 'description', 'homepage', 'repository', 'license'))):
+            self.assert_text(value)
+        self.assertEqual(plugin['license'], 'MIT')
+        # no version, so every commit is an update; no component paths, so skills/ is what gets loaded
+        for manifest in (market, entry, plugin):
+            for key in ('version', 'skills', 'commands', 'agents', 'hooks', 'mcpServers', 'lspServers', 'outputStyles'):
+                self.assertNotIn(key, manifest)
+        for extra in ('commands', 'agents', 'hooks', '.mcp.json', '.lsp.json', 'output-styles', 'settings.json', 'SKILL.md'):
+            self.assertFalse((ROOT / extra).exists(), extra)
+
+    def test_readme_install_commands_match_the_manifests(self) -> None:
+        market, plugin = self.load('marketplace.json'), self.load('plugin.json')
+        slug = plugin['repository'].removeprefix('https://github.com/')
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        commands = [line for block in re.findall(r'^```bash\n(.*?)^```\n', readme, re.M | re.S)
+                    for line in block.splitlines() if line.startswith('claude plugin ')]
+        self.assertEqual(commands, [
+            f'claude plugin install {plugin["name"]} --marketplace {slug}',
+            f'claude plugin marketplace add {slug}',
+            f'claude plugin install {plugin["name"]}@{market["name"]}',
+            f'claude plugin marketplace update {market["name"]}',
+            f'claude plugin update {plugin["name"]}@{market["name"]}',
+        ])
+
+
 class TestInvalidInputRejected(unittest.TestCase):
     ANCHORAGE = {'depth_m': 7.0, 'bow_height_m': 1.2, 'tide_rise_m': 0.4, 'loa_m': 12.0, 'wind_kt': 18.0, 'hazard_dist_m': 70.0}
     CPA = {'own_lat': 43.5, 'own_lon': 16.4, 'own_sog_kt': 8.0, 'own_cog_deg': 0.0,
