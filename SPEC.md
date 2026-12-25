@@ -10,8 +10,12 @@ Growth is **product-first**: earn stars, forks, and usage by making every skill 
 
 - `skills/<skill-name>/SKILL.md` — YAML frontmatter (`name`, `description`) and concise agent instructions invoking the bundled CLI. Each skill folder is self-contained: its commands are written `python3 scripts/<script>.py`, relative to that folder, so they work wherever the folder is installed. `SKILL.md` says so.
 - `skills/<skill-name>/scripts/*.py` — Pure Python 3 stdlib CLI tools supporting `--help` and `--json` output.
-- `tests/test_skills.py` — Deterministic unit, geometry, checksum, and metadata validation tests (`make test`, `make e2e`, `make prove`).
+- `tests/test_skills.py` — Deterministic unit, geometry, checksum, metadata and plugin manifest validation tests (`make test`, `make e2e`, `make prove`).
 - `tools/jinni_growth.py` — Daily verification and adoption telemetry loop (`make iteration`).
+
+## Claude Code plugin
+
+The repository root is a plugin marketplace, `korsar-maritime` (`.claude-plugin/marketplace.json`), with one plugin, `maritime-skills` (`.claude-plugin/plugin.json`, source `./`). Installing it loads every folder under `skills/` as `maritime-skills:<skill>`, with no agents, hooks, MCP or LSP servers. Neither manifest sets a `version`, so an install from git is versioned by commit and an update picks up new commits. `README.md` gives the one-command install, the two-command form for older Claude Code and the update commands. `tests/` checks the manifest fields and types and that the README commands name this repository, plugin and marketplace. It does not run `claude`, which the development shell does not provide: after changing a manifest, run `claude plugin validate .` and `claude plugin validate .claude-plugin/plugin.json`, then install from a git checkout.
 
 ## Skills catalog
 

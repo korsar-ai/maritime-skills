@@ -1,0 +1,11 @@
+{
+  "name": "maritime-skills",
+  "description": "Passage briefs, COLREGs, anchoring, AIS CPA/TCPA, NMEA/SignalK and navigation calculators, as Python stdlib CLIs.",
+  "author": {
+    "name": "Korsar",
+    "url": "https://korsar.ai"
+  },
+  "homepage": "https://github.com/korsar-ai/maritime-skills#readme",
+  "repository": "https://github.com/korsar-ai/maritime-skills",
+  "license": "MIT"
+}

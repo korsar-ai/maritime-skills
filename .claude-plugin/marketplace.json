@@ -1,0 +1,14 @@
+{
+  "name": "korsar-maritime",
+  "description": "Korsar's maritime Agent Skills: deterministic navigation, safety and marine bus tools.",
+  "owner": {
+    "name": "Korsar"
+  },
+  "plugins": [
+    {
+      "name": "maritime-skills",
+      "source": "./",
+      "description": "Passage briefs, COLREGs, anchoring, AIS CPA/TCPA, NMEA/SignalK and navigation calculators, as Python stdlib CLIs."
+    }
+  ]
+}
