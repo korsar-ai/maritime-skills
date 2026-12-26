@@ -40,6 +40,10 @@ Invalid input gets no verdict: the CLI exits 2 with a message and prints no resu
 
 A brief for `--hours N` run at time T (UTC) covers every hourly forecast value from the current hour (T rounded down) to the first full hour at or after T + N. Values are selected by their time stamps, so hours already passed (before the current hour) and hours beyond the window never affect the verdict, and a series that does not contain the whole window gives no verdict. Both Open-Meteo requests ask for `past_hours=1` and `forecast_hours=N+2`, which covers the window even if the hour rolls over during the request. The window is computed from the computer's clock: a clock wrong by two hours or more gives no verdict, while a smaller error can still give one, for a window shifted by that error. `tests/` checks the window edges for every N in 1..120.
 
+## COLREGs classification
+
+`colregs-verifier` applies the first that matches: `--overtaking` (give-way, Rule 13, whatever the bearing); a relative bearing, taken modulo 360, more than 112.5° and less than 247.5° (being overtaken: stand-on, Rule 13, for every pair of vessel types); the Rule 18 ranking for different types; Rule 12 tacks for two sailing vessels; Rule 14/15 by bearing for two power-driven vessels; otherwise a precaution. A bearing of exactly 112.5° or 247.5° is not in the astern sector. The being-overtaken verdict assumes the target is closing and says so: a bearing alone cannot show it, and a vessel that overtook the target and is not yet finally past and clear must pass `--overtaking` (Rule 13(d)). `tests/` checks the sector for every type pair at every 0.1°.
+
 ## CPA classification
 
 `CRITICAL`: CPA ≤ 0.25 NM and 0 ≤ TCPA ≤ 15 min. `WARNING`: CPA ≤ 0.50 NM and 0 ≤ TCPA ≤ 30 min. `MONITOR`: CPA ≤ 1.00 NM and TCPA ≥ 0. Otherwise `CLEAR`. TCPA within 1e-6 h of zero counts as zero, so parallel-course and abeam-at-CPA targets are classified by current range. Longitude differences take the shorter way round the antimeridian.

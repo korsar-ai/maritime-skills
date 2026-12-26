@@ -153,6 +153,36 @@ class TestColregs(unittest.TestCase):
         r_same = colregs.evaluate_encounter('sailing', 'sailing', own_tack='starboard', target_tack='starboard', own_windward=False)
         self.assertEqual(r_same['own_role'], 'stand-on')
 
+    def test_being_overtaken_overrides_rule18_and_rule12(self) -> None:
+        for own, target in itertools.product(colregs.HIERARCHY, repeat=2):
+            for rb in (112.6, 180.0, 247.4, -180.0, 540.0):
+                for tacks in (('port', 'starboard'), (None, None)):
+                    res = colregs.evaluate_encounter(own, target, rb, False, *tacks)
+                    self.assertEqual((res['rule'], res['own_role']),
+                                     ('COLREGs Rule 13 (Being Overtaken)', 'stand-on'), (own, target, rb))
+
+    def test_being_overtaken_states_its_assumption(self) -> None:
+        res = colregs.evaluate_encounter('power', 'sailing', relative_bearing=180.0)
+        self.assertIn('assumed to be closing from astern', res['action'])
+        self.assertIn('not yet finally past and clear, pass --overtaking (Rule 13(d))', res['note'])
+
+    def test_overtaking_flag_wins_over_astern_bearing(self) -> None:
+        # Rule 13(d): after overtaking, the other vessel can bear astern before we are past and clear
+        for own, target in itertools.product(colregs.HIERARCHY, repeat=2):
+            res = colregs.evaluate_encounter(own, target, relative_bearing=180.0, overtaking=True)
+            self.assertEqual((res['rule'], res['own_role']), ('COLREGs Rule 13 (Overtaking)', 'give-way'))
+
+    def test_astern_sector_edges_are_not_being_overtaken(self) -> None:
+        # exactly 22.5 degrees abaft the beam is not "more than", so the other rules still apply
+        for rb in (112.5, 247.5):
+            res = colregs.evaluate_encounter('power', 'sailing', relative_bearing=rb)
+            self.assertEqual((res['rule'], res['own_role']),
+                             ('COLREGs Rule 18 (Responsibilities Between Vessels)', 'give-way'))
+            res = colregs.evaluate_encounter('sailing', 'sailing', rb, False, 'port', 'starboard')
+            self.assertEqual((res['rule'], res['own_role']), ('COLREGs Rule 12(a)(i)', 'give-way'))
+            res = colregs.evaluate_encounter('power', 'power', relative_bearing=rb)
+            self.assertIn('Rule 15', res['rule'])
+
     def test_rule14_and_15_power(self) -> None:
         self.assertEqual(colregs.evaluate_encounter('power', 'power', relative_bearing=2.0)['own_role'], 'both-give-way')
         self.assertEqual(colregs.evaluate_encounter('power', 'power', relative_bearing=45.0)['own_role'], 'give-way')
@@ -845,6 +875,18 @@ class TestExhaustive(unittest.TestCase):
             self.assertEqual(r['risk'], want, (dlat, dlon, s1, c1, s2, c2, r))
             checked += 1
         self.assertGreater(checked, 10000)
+
+    def test_colregs_astern_sector_is_stand_on_for_every_pair(self) -> None:
+        checked = 0
+        for own, target in itertools.product(colregs.HIERARCHY, repeat=2):
+            for tenths in range(3600):
+                res = colregs.evaluate_encounter(own, target, relative_bearing=tenths / 10)
+                self.assertEqual(res['rule'] == 'COLREGs Rule 13 (Being Overtaken)',
+                                 1125 < tenths < 2475, (own, target, tenths / 10))
+                if 1125 < tenths < 2475:
+                    self.assertEqual(res['own_role'], 'stand-on')
+                checked += 1
+        self.assertEqual(checked, len(colregs.HIERARCHY) ** 2 * 3600)
 
     def test_nmea_parser_rejects_cleanly_or_emits_strict_json(self) -> None:
         values = ('', 'A', 'N', 'E', '1', '-1', 'nan', 'inf', '1e999', '4330.5', '.', '999999')
