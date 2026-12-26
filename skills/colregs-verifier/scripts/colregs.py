@@ -53,6 +53,15 @@ def evaluate_encounter(
             'note': 'Overtaking applies when approaching from more than 22.5° abaft the target vessel\'s beam. When in doubt, assume you are overtaking.',
         }
 
+    # Also Rule 13: a vessel closing from the astern sector is overtaking us, whatever the vessel types.
+    if relative_bearing is not None and 112.5 < relative_bearing % 360.0 < 247.5:
+        return {
+            'rule': 'COLREGs Rule 13 (Being Overtaken)',
+            'own_role': 'stand-on',
+            'action': 'Target is assumed to be closing from astern (>22.5° abaft your beam): maintain course and speed (Rule 17), and take avoiding action if she fails to keep clear.',
+            'note': 'If you are overtaking, or overtook this vessel and are not yet finally past and clear, pass --overtaking (Rule 13(d)).',
+        }
+
     own_rank, own_label = HIERARCHY[own]
     tgt_rank, tgt_label = HIERARCHY[target]
 
@@ -98,18 +107,11 @@ def evaluate_encounter(
                 'action': 'Target is on your starboard side: keep out of the way, avoid crossing ahead of her (alter course to starboard to pass astern or reduce speed).',
                 'note': 'Make an early, substantial maneuver readily apparent visually and on radar (Rule 8 & 16).',
             }
-        if 247.5 <= rb < 354.0:
-            return {
-                'rule': 'COLREGs Rule 15 (Crossing Situation)',
-                'own_role': 'stand-on',
-                'action': 'Target is on your port side: maintain course and speed (Rule 17). If give-way fails to act, never alter course to port for a vessel on your own port side (Rule 17(c)).',
-                'note': 'Sound 5 short blasts (Rule 34(d)) if in doubt.',
-            }
         return {
-            'rule': 'COLREGs Rule 13 (Being Overtaken)',
+            'rule': 'COLREGs Rule 15 (Crossing Situation)',
             'own_role': 'stand-on',
-            'action': 'Target is >22.5° abaft your beam (overtaking you): maintain course and speed while monitoring.',
-            'note': 'Overtaking vessel must keep clear.',
+            'action': 'Target is on your port side: maintain course and speed (Rule 17). If give-way fails to act, never alter course to port for a vessel on your own port side (Rule 17(c)).',
+            'note': 'Sound 5 short blasts (Rule 34(d)) if in doubt.',
         }
 
     return {'rule': 'COLREGs Rule 2 & 8', 'own_role': 'precaution', 'action': 'Provide --relative-bearing (0-359° relative to own bow) to classify crossing/head-on geometry.', 'note': 'Equal priority vessels.'}
