@@ -15,7 +15,19 @@ PGNS: dict[int, dict[str, Any]] = {
     128267: {'name': 'Water Depth', 'signalk': 'environment.depth.belowTransducer', 'fields': ['SID', 'Depth (0.01 m)', 'Offset (0.001 m)', 'Range']},
     129025: {'name': 'Position, Rapid Update', 'signalk': 'navigation.position', 'fields': ['Latitude (1e-7 deg)', 'Longitude (1e-7 deg)']},
     129026: {'name': 'COG & SOG, Rapid Update', 'signalk': 'navigation.courseOverGroundTrue / speedOverGround', 'fields': ['SID', 'COG Reference', 'COG (1e-4 rad)', 'SOG (0.01 m/s)']},
-    130306: {'name': 'Wind Data', 'signalk': 'environment.wind.speedApparent / angleApparent', 'fields': ['SID', 'Wind Speed (0.01 m/s)', 'Wind Angle (1e-4 rad)', 'Reference']},
+    130306: {'name': 'Wind Data', 'signalk': (
+        'by Reference, under environment.wind: Apparent = speedApparent / angleApparent; '
+        'True (boat referenced) = speedTrue / angleTrueWater; '
+        'True (ground referenced to North) = speedOverGround / directionTrue; '
+        'Magnetic = directionMagnetic; True (water referenced) = no mapping'), 'fields': ['SID', 'Wind Speed (0.01 m/s)', 'Wind Angle (1e-4 rad)', 'Reference']},
+}
+
+
+# MWV reference field -> (meaning, Signal K paths). An empty field names no path rather than guessing one.
+MWV_REFERENCES = {
+    'R': ('relative/apparent', ('environment.wind.angleApparent', 'environment.wind.speedApparent')),
+    'T': ('theoretical/true', ('environment.wind.angleTrueWater', 'environment.wind.speedTrue')),
+    '': ('unknown', ()),
 }
 
 
@@ -94,13 +106,14 @@ def parse_nmea0183(sentence: str) -> dict[str, Any]:
         }
     elif msg_type == 'MWV':
         units = _choice(parts[4], 'wind speed unit', ('N', 'M', 'K', 'S'))
+        reference, paths = MWV_REFERENCES[_choice(parts[2], 'wind reference', ('R', 'T'))]
         decoded = {
             'wind_angle_deg': _num(parts[1], 'wind angle', high=360),
-            'reference': 'relative/apparent' if _choice(parts[2], 'wind reference', ('R', 'T')) == 'R' else 'theoretical/true',
+            'reference': reference,
             'wind_speed': _num(parts[3], 'wind speed'),
             'units': {'N': 'knots', 'M': 'm/s', 'K': 'km/h', 'S': 'mph'}.get(units, units),
             'valid': _choice(parts[5], 'status', ('A', 'V')) == 'A',
-            'signalk': ['environment.wind.angleApparent', 'environment.wind.speedApparent'],
+            'signalk': list(paths),
         }
     elif msg_type == 'HDT':
         decoded = {'heading_true_deg': _num(parts[1], 'heading', high=360), 'signalk': ['navigation.headingTrue']}
