@@ -240,6 +240,28 @@ class TestNmeaSignalK(unittest.TestCase):
         self.assertEqual(data['name'], 'Wind Data')
         self.assertIn('environment.wind', data['signalk'])
 
+    def test_mwv_signalk_paths_follow_the_wind_reference(self) -> None:
+        apparent = ['environment.wind.angleApparent', 'environment.wind.speedApparent']
+        true = ['environment.wind.angleTrueWater', 'environment.wind.speedTrue']
+        cases = {'R': ('relative/apparent', apparent), 'T': ('theoretical/true', true), '': ('unknown', [])}
+        for (ref, (label, paths)), status in itertools.product(cases.items(), ('A', 'V')):
+            with self.subTest(reference=ref, status=status):
+                body = f'WIMWV,045.0,{ref},12.5,N,{status}'
+                res = nmea_debug.parse_nmea0183(f'${body}*{nmea_debug.nmea_checksum(body)}')
+                decoded = res['decoded']
+                self.assertEqual((decoded['reference'], decoded['signalk']), (label, paths))
+                self.assertEqual(decoded['valid'], status == 'A')
+                bad = nmea_debug.parse_nmea0183(f'${body}*ZZ')
+                self.assertFalse(bad['checksum_valid'])
+                self.assertEqual(bad['decoded'], decoded)
+
+    def test_pgn_130306_names_the_paths_of_each_wind_reference(self) -> None:
+        self.assertEqual(nmea_debug.PGNS[130306]['signalk'], (
+            'by Reference, under environment.wind: Apparent = speedApparent / angleApparent; '
+            'True (boat referenced) = speedTrue / angleTrueWater; '
+            'True (ground referenced to North) = speedOverGround / directionTrue; '
+            'Magnetic = directionMagnetic; True (water referenced) = no mapping'))
+
 
 class TestHorizon(unittest.TestCase):
     def test_optical_and_radar_horizon(self) -> None:
