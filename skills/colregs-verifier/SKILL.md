@@ -1,11 +1,15 @@
 ---
 name: colregs-verifier
-description: Deterministic IMO COLREGs (1972) right-of-way, Rule 18 vessel hierarchy, crossing/head-on/overtaking encounter, and sound-signal verifier. Use whenever answering maritime right-of-way, give-way vs stand-on, or navigation rules questions so the agent never hallucinates COLREGs.
+description: Deterministic IMO COLREGs (1972) right-of-way, Rule 18 vessel hierarchy, crossing/head-on/overtaking encounter, restricted visibility (fog, Rule 19), and sound-signal verifier. Use whenever answering maritime right-of-way, give-way vs stand-on, or navigation rules questions so the agent never hallucinates COLREGs.
 ---
 
 # COLREGs Verifier (IMO 1972)
 
 Never guess maritime right-of-way from memory alone. Run the deterministic verifier to identify the exact COLREGs rule, give-way vs. stand-on obligation, and required maneuver.
+
+## Visibility
+
+Every encounter verdict without `--not-in-sight` assumes the vessels are **in sight of one another** (Rule 11). In or near restricted visibility (fog, mist, heavy rain) while you cannot see the other vessel, pass `--not-in-sight`: Rule 19 applies and neither vessel stands on. Omit it once she is in sight.
 
 ## Command
 
@@ -33,6 +37,11 @@ note: If you are overtaking, or overtook this vessel and are not yet finally pas
 ```
 
 A `--relative-bearing` more than 112.5° and less than 247.5° means the target is treated as overtaking you. A bearing alone cannot show who is closing: if you are overtaking, or overtook this vessel and are not yet finally past and clear, pass `--overtaking` (Rule 13(d)).
+
+```bash
+# Fog: other vessel detected 45° on your port bow, not in sight (Rule 19):
+python3 scripts/colregs.py --own power --target power --relative-bearing 315 --not-in-sight
+```
 
 ```bash
 # Sound signal lookup:

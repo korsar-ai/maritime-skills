@@ -29,6 +29,31 @@ SIGNALS: dict[str, dict[str, str]] = {
 }
 
 
+def _not_in_sight(relative_bearing: float | None) -> dict[str, Any]:
+    rb = None if relative_bearing is None else relative_bearing % 360.0
+    forward = rb is not None and (rb < 90.0 or rb > 270.0)
+    action = [
+        'Proceed at a safe speed; if power-driven, have engines ready to manoeuvre. If you detect her by radar alone, '
+        'determine whether a close-quarters situation or risk of collision exists and, if so, act in ample time.',
+    ]
+    if rb is None or forward:
+        action.append('Forward of the beam: so far as possible, do not alter course to port (except for a vessel you are overtaking).')
+    if rb is None or not forward:
+        action.append('Abeam or abaft the beam: so far as possible, do not alter course towards her.')
+    action.append(
+        'Unless you have determined there is no risk of collision: if you hear her fog signal apparently forward of your beam, '
+        'or cannot avoid a close-quarters situation with her forward of your beam, reduce to the minimum speed at which you can '
+        'keep your course, take all way off if necessary, and navigate with extreme caution until the danger of collision is over.'
+    )
+    return {
+        'rule': 'COLREGs Rule 19 (Restricted Visibility)',
+        'own_role': 'no-stand-on',
+        'action': ' '.join(action),
+        'note': 'Applies only in or near restricted visibility while you cannot see her. Once she is in sight, omit --not-in-sight. '
+                'The turn limits are Rule 19(d), written for radar-only detection; this tool applies them however she was detected.',
+    }
+
+
 def evaluate_encounter(
     own: str,
     target: str,
@@ -37,12 +62,17 @@ def evaluate_encounter(
     own_tack: str | None = None,
     target_tack: str | None = None,
     own_windward: bool | None = None,
+    not_in_sight: bool = False,
 ) -> dict[str, Any]:
     if own not in HIERARCHY or target not in HIERARCHY:
         raise ValueError(f'Unknown vessel type; choose from {", ".join(HIERARCHY)}')
 
     if relative_bearing is not None and not math.isfinite(relative_bearing):
         raise ValueError('relative_bearing must be finite')
+
+    # Rules 12-18 are for vessels in sight of one another (Rule 11), so this comes first.
+    if not_in_sight:
+        return _not_in_sight(relative_bearing)
 
     # Rule 13 overrides Rule 18 and all other steering rules when overtaking!
     if overtaking:
@@ -123,6 +153,7 @@ def main() -> None:
     p.add_argument('--target', choices=sorted(HIERARCHY), default='power')
     p.add_argument('--relative-bearing', type=float, help='Bearing to target relative to own bow (0=dead ahead, 90=stbd beam, 270=port beam)')
     p.add_argument('--overtaking', action='store_true', help='True if ownship is overtaking target (>22.5° abaft target beam)')
+    p.add_argument('--not-in-sight', action='store_true', help='Restricted visibility (Rule 19): only while you cannot see the other vessel; omit once she is in sight')
     p.add_argument('--own-tack', choices=('port', 'starboard'))
     p.add_argument('--target-tack', choices=('port', 'starboard'))
     p.add_argument('--own-windward', choices=('yes', 'no'))
@@ -137,7 +168,7 @@ def main() -> None:
     else:
         windward = None if args.own_windward is None else (args.own_windward == 'yes')
         try:
-            out = evaluate_encounter(args.own, args.target, args.relative_bearing, args.overtaking, args.own_tack, args.target_tack, windward)
+            out = evaluate_encounter(args.own, args.target, args.relative_bearing, args.overtaking, args.own_tack, args.target_tack, windward, args.not_in_sight)
         except ValueError as e:
             p.error(str(e))
 
