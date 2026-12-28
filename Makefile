@@ -7,6 +7,7 @@ test:
 
 e2e:
 	python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 45 --json
+	python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 315 --not-in-sight --json
 	python3 skills/anchorage-scope-swing/scripts/anchorage.py --depth-m 7 --loa-m 12 --wind-kt 18 --bottom sand --hazard-dist-m 70 --json
 	python3 skills/ais-cpa-tcpa/scripts/cpa.py --own-lat 43.5 --own-lon 16.4 --own-sog 8 --own-cog 0 --tgt-lat 43.5333 --tgt-lon 16.4 --tgt-sog 10 --tgt-cog 180 --json
 	python3 skills/nmea-signalk-debug/scripts/nmea_debug.py --pgn 130306

@@ -55,7 +55,7 @@ No `pip install`, no API keys, no runtime dependencies beyond Python 3.10+.
 | Skill | What it computes | CLI |
 | --- | --- | --- |
 | [`adriatic-weather-passage`](skills/adriatic-weather-passage/SKILL.md) | Live Open-Meteo wind, gusts & swell for 12 Adriatic harbours/channels (or any lat/lon), Bora/Jugo/Maestral regime classification, GO/CAUTION/NO-GO verdict, deep link to `map.korsar.ai` | `passage_brief.py` |
-| [`colregs-verifier`](skills/colregs-verifier/SKILL.md) | Deterministic IMO 1972 COLREGs: Rule 13 overtaking override, Rule 18 vessel hierarchy, Rule 12 sailing tacks, Rule 14/15 power crossing/head-on, Rule 34/35 sound signals | `colregs.py` |
+| [`colregs-verifier`](skills/colregs-verifier/SKILL.md) | Deterministic IMO 1972 COLREGs: Rule 13 overtaking override, Rule 18 vessel hierarchy, Rule 12 sailing tacks, Rule 14/15 power crossing/head-on, Rule 19 restricted visibility, Rule 34/35 sound signals | `colregs.py` |
 | [`anchorage-scope-swing`](skills/anchorage-scope-swing/SKILL.md) | Vertical drop (depth + bow roller + tide), chain vs. mixed scope by wind & seabed holding, horizontal swing radius + LOA, hazard clearance verdict | `anchorage.py` |
 | [`ais-cpa-tcpa`](skills/ais-cpa-tcpa/SKILL.md) | Exact Closest Point of Approach (NM), Time to CPA (min), true/relative bearing, closing/opening state, CRITICAL/WARNING/MONITOR/CLEAR classification | `cpa.py` |
 | [`nmea-signalk-debug`](skills/nmea-signalk-debug/SKILL.md) | NMEA 0183 XOR checksum validator + RMC/MWV/HDT/DBT decoder + NMEA 2000 PGN lookup with SignalK path mapping | `nmea_debug.py` |
@@ -91,6 +91,18 @@ rule: COLREGs Rule 13 (Overtaking)
 own_role: give-way
 action: Keep well clear of the overtaken vessel on either side until finally past and clear. Rule 13 overrides Rule 18 and sailing rules.
 note: Overtaking applies when approaching from more than 22.5° abaft the target vessel's beam. When in doubt, assume you are overtaking.
+```
+
+In fog, when you cannot see the other vessel, add `--not-in-sight`; neither vessel stands on (Rule 19):
+
+```bash
+python3 skills/colregs-verifier/scripts/colregs.py --own power --target power --relative-bearing 315 --not-in-sight
+```
+```text
+rule: COLREGs Rule 19 (Restricted Visibility)
+own_role: no-stand-on
+action: Proceed at a safe speed; if power-driven, have engines ready to manoeuvre. If you detect her by radar alone, determine whether a close-quarters situation or risk of collision exists and, if so, act in ample time. Forward of the beam: so far as possible, do not alter course to port (except for a vessel you are overtaking). Unless you have determined there is no risk of collision: if you hear her fog signal apparently forward of your beam, or cannot avoid a close-quarters situation with her forward of your beam, reduce to the minimum speed at which you can keep your course, take all way off if necessary, and navigate with extreme caution until the danger of collision is over.
+note: Applies only in or near restricted visibility while you cannot see her. Once she is in sight, omit --not-in-sight. The turn limits are Rule 19(d), written for radar-only detection; this tool applies them however she was detected.
 ```
 
 ### 3. AIS CPA / TCPA Collision Risk

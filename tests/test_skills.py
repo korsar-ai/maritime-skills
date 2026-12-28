@@ -190,6 +190,56 @@ class TestColregs(unittest.TestCase):
         self.assertIn('Rule 13', colregs.evaluate_encounter('power', 'power', relative_bearing=180.0)['rule'])
 
 
+class TestColregsNotInSight(unittest.TestCase):
+    """Rule 19: vessels not in sight of one another have no stand-on or give-way vessel."""
+
+    PORT = 'do not alter course to port'
+    TOWARDS = 'do not alter course towards her'
+    BEARINGS = (None, 0.0, 45.0, 89.9, 90.0, 180.0, 270.0, 270.1, 315.0, -45.0, -90.0, 675.0)
+
+    def check(self, res: dict, rb: float | None) -> None:
+        self.assertEqual(res['rule'], 'COLREGs Rule 19 (Restricted Visibility)')
+        self.assertEqual(res['own_role'], 'no-stand-on')
+        forward = rb is not None and (rb % 360.0 < 90.0 or rb % 360.0 > 270.0)
+        self.assertEqual(self.PORT in res['action'], rb is None or forward, rb)
+        self.assertEqual(self.TOWARDS in res['action'], rb is None or not forward, rb)
+        if rb is None or forward:
+            self.assertIn('except for a vessel you are overtaking', res['action'])
+        for required in ('safe speed', 'fog signal apparently forward of your beam', 'extreme caution',
+                         'Unless you have determined there is no risk of collision'):
+            self.assertIn(required, res['action'])
+        self.assertNotIn('short blast', res['action'] + res['note'])
+
+    def test_every_input_gets_rule19(self) -> None:
+        tacks = [(None, None, None), ('port', 'starboard', None), ('starboard', 'port', None),
+                 ('port', 'port', True), ('port', 'port', False)]
+        for own, target in itertools.product(colregs.HIERARCHY, repeat=2):
+            for rb in self.BEARINGS:
+                for overtaking, t in itertools.product((False, True), tacks):
+                    self.check(colregs.evaluate_encounter(own, target, rb, overtaking, *t, not_in_sight=True), rb)
+
+    def test_advice_follows_the_beam_at_every_tenth_of_a_degree(self) -> None:
+        for own, target in itertools.product(colregs.HIERARCHY, repeat=2):
+            for tenths in range(3600):
+                rb = tenths / 10
+                self.check(colregs.evaluate_encounter(own, target, rb, not_in_sight=True), rb)
+
+    def test_non_finite_bearing_gets_no_verdict(self) -> None:
+        for value in (NAN, INF, -INF):
+            with self.assertRaises(ValueError):
+                colregs.evaluate_encounter('power', 'power', value, not_in_sight=True)
+
+    def test_cli(self) -> None:
+        script = 'skills/colregs-verifier/scripts/colregs.py'
+        r = run_script([script, '--relative-bearing', '315', '--not-in-sight', '--json'])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.check(json.loads(r.stdout), 315.0)
+        r = run_script([script, '--relative-bearing', 'nan', '--not-in-sight'])
+        self.assertEqual((r.returncode, r.stdout), (2, ''))
+        r = run_script([script, '--signal', '1-short', '--not-in-sight', '--json'])
+        self.assertEqual(json.loads(r.stdout)['signal'], '1-short')
+
+
 class TestAnchorage(unittest.TestCase):
     def test_scope_and_clearance(self) -> None:
         safe = anchorage.calculate_anchorage(depth_m=6.0, bow_height_m=1.2, tide_rise_m=0.3, loa_m=12.0, wind_kt=12.0, rode='chain', bottom='sand', hazard_dist_m=80.0)
