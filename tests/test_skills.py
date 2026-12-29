@@ -253,6 +253,44 @@ class TestAnchorage(unittest.TestCase):
         self.assertEqual(unsafe['status'], 'UNSAFE')
         self.assertLess(unsafe['hazard_clearance_m'], 5.0)
 
+    def test_safe_only_with_checked_clearance(self) -> None:
+        # Every bottom, both rodes, each wind band, and hazard distances on both sides of the margins (or none).
+        for bottom in anchorage.BOTTOM_FACTOR:
+            for rode in ('chain', 'mixed'):
+                for wind in (0.0, 15.0, 25.0, 35.0, 60.0):
+                    swing = anchorage.calculate_anchorage(7.0, 1.2, 0.4, 12.0, wind, rode, bottom)['swing_radius_m']
+                    for margin in (None, -swing, 0.0, 4.9, 5.0, 14.9, 15.0, 500.0):
+                        dist = None if margin is None else round(swing + margin, 1)
+                        res = anchorage.calculate_anchorage(7.0, 1.2, 0.4, 12.0, wind, rode, bottom, dist)
+                        with self.subTest(bottom=bottom, rode=rode, wind=wind, dist=dist):
+                            if dist is None:
+                                expected = 'CAUTION'
+                                self.assertIn('not checked', res['note'])
+                                self.assertIsNone(res['hazard_clearance_m'])
+                            else:
+                                clearance = res['hazard_clearance_m']
+                                poor_holding = bottom in ('weed', 'rock')
+                                expected = ('UNSAFE' if clearance < 5.0 else
+                                            'CAUTION' if clearance < 15.0 or poor_holding else 'SAFE')
+                                self.assertNotIn('note', res)
+                            self.assertEqual(res['status'], expected)
+
+    def test_cli_says_when_clearance_was_not_checked(self) -> None:
+        cmd = [sys.executable, str(ROOT / 'skills/anchorage-scope-swing/scripts/anchorage.py'),
+               '--depth-m', '7', '--loa-m', '12', '--wind-kt', '60']
+
+        def run(*extra: str) -> str:
+            return subprocess.run([*cmd, *extra], capture_output=True, text=True, check=True).stdout
+
+        note = 'Swing clearance not checked: pass --hazard-dist-m.'
+        text = run()
+        self.assertIn('Status:          CAUTION\n', text)
+        self.assertIn(f'Note:            {note}\n', text)
+        res = json.loads(run('--json'))
+        self.assertEqual((res['status'], res['note']), ('CAUTION', note))
+        self.assertNotIn('Note:', run('--hazard-dist-m', '500'))
+        self.assertNotIn('note', json.loads(run('--hazard-dist-m', '0', '--json')))
+
 
 class TestCpaTcpa(unittest.TestCase):
     def test_head_on_collision_critical(self) -> None:

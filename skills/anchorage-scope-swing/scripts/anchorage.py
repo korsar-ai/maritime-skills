@@ -49,7 +49,7 @@ def calculate_anchorage(
 
     clearance_m = None
     status = 'SAFE'
-    if bottom in ('weed', 'rock'):
+    if bottom in ('weed', 'rock') or hazard_dist_m is None:
         status = 'CAUTION'
     if hazard_dist_m is not None:
         clearance_m = round(hazard_dist_m - swing_radius_m, 1)
@@ -58,7 +58,7 @@ def calculate_anchorage(
         elif clearance_m < 15.0 and status == 'SAFE':
             status = 'CAUTION'
 
-    return {
+    result = {
         'status': status,
         'vertical_drop_m': round(vertical_m, 2),
         'recommended_scope_ratio': rec_scope,
@@ -70,6 +70,9 @@ def calculate_anchorage(
         'bottom': bottom,
         'wind_kt': wind_kt,
     }
+    if hazard_dist_m is None:
+        result['note'] = 'Swing clearance not checked: pass --hazard-dist-m.'
+    return result
 
 
 def main() -> None:
@@ -99,6 +102,8 @@ def main() -> None:
     print(f'Swing radius:    {res["swing_radius_m"]} m (incl. {args.loa_m} m LOA)')
     if res['hazard_clearance_m'] is not None:
         print(f'Hazard margin:   {res["hazard_clearance_m"]} m')
+    if 'note' in res:
+        print(f'Note:            {res["note"]}')
 
 
 if __name__ == '__main__':
