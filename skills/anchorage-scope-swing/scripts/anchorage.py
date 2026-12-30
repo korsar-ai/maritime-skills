@@ -39,8 +39,10 @@ def calculate_anchorage(
     factor = BOTTOM_FACTOR.get(bottom, 1.1)
     rec_scope = round(base_scope * factor, 1)
     rode_length_m = round(vertical_m * rec_scope, 1)
+    # Scope is sized for high water; the same rode reaches furthest at low water.
+    low_water_m = depth_m + max(bow_height_m, 0.0)
     try:
-        horiz_rode_m = math.sqrt(max(rode_length_m ** 2 - vertical_m ** 2, 0.0))
+        horiz_rode_m = math.sqrt(max(rode_length_m ** 2 - low_water_m ** 2, 0.0))
     except OverflowError:
         raise ValueError('result is not finite; inputs out of range') from None
     swing_radius_m = round(horiz_rode_m + loa_m, 1)
@@ -77,9 +79,9 @@ def calculate_anchorage(
 
 def main() -> None:
     p = argparse.ArgumentParser(description='Anchor scope and swing-radius safety calculator.')
-    p.add_argument('--depth-m', type=float, required=True)
+    p.add_argument('--depth-m', type=float, required=True, help='lowest water depth during the stay')
     p.add_argument('--bow-height-m', type=float, default=1.2)
-    p.add_argument('--tide-rise-m', type=float, default=0.4)
+    p.add_argument('--tide-rise-m', type=float, default=0.4, help='rise above --depth-m; negative counts as zero')
     p.add_argument('--loa-m', type=float, required=True)
     p.add_argument('--wind-kt', type=float, default=15.0)
     p.add_argument('--rode', choices=('chain', 'mixed'), default='chain')

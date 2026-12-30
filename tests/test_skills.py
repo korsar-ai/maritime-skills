@@ -275,6 +275,32 @@ class TestAnchorage(unittest.TestCase):
                                 self.assertNotIn('note', res)
                             self.assertEqual(res['status'], expected)
 
+    def test_swing_radius_uses_low_water(self) -> None:
+        # 3 m at low water, 4 m rise: 32.8 m of rode reaches sqrt(32.8^2 - 4.2^2) = 32.5 m before the tide rises.
+        res = anchorage.calculate_anchorage(3.0, 1.2, 4.0, 12.0, 10.0, hazard_dist_m=59.0)
+        self.assertEqual((res['swing_radius_m'], res['horizontal_rode_m'], res['hazard_clearance_m'], res['status']),
+                         (44.5, 32.5, 14.5, 'CAUTION'))
+        self.assertEqual((res['vertical_drop_m'], res['recommended_rode_m']), (8.2, 32.8))
+
+        cmd = [sys.executable, str(ROOT / 'skills/anchorage-scope-swing/scripts/anchorage.py'),
+               '--depth-m', '3', '--tide-rise-m', '4', '--loa-m', '12', '--wind-kt', '10', '--hazard-dist-m', '49']
+        text = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        self.assertIn('Status:          UNSAFE\n', text)
+        self.assertIn('Swing radius:    44.5 m', text)
+        data = json.loads(subprocess.run([*cmd, '--json'], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual((data['status'], data['hazard_clearance_m']), ('UNSAFE', 4.5))
+
+    def test_swing_radius_covers_every_tide_level_above_low_water(self) -> None:
+        for depth, bow, rise, wind, rode, bottom in itertools.product(
+                (0.5, 3.0, 12.0), (-1.0, 0.0, 1.2), (-2.0, 0.0, 0.4, 4.0, 15.0), (0.0, 20.0, 40.0),
+                ('chain', 'mixed'), anchorage.BOTTOM_FACTOR):
+            res = anchorage.calculate_anchorage(depth, bow, rise, 12.0, wind, rode, bottom)
+            for step in range(11):
+                drop = depth + max(bow, 0.0) + max(rise, 0.0) * step / 10
+                reach = math.sqrt(res['recommended_rode_m'] ** 2 - drop ** 2) + 12.0
+                with self.subTest(depth=depth, bow=bow, rise=rise, wind=wind, rode=rode, bottom=bottom, step=step):
+                    self.assertLessEqual(reach, res['swing_radius_m'] + 0.05 + 1e-9)
+
     def test_cli_says_when_clearance_was_not_checked(self) -> None:
         cmd = [sys.executable, str(ROOT / 'skills/anchorage-scope-swing/scripts/anchorage.py'),
                '--depth-m', '7', '--loa-m', '12', '--wind-kt', '60']
