@@ -127,8 +127,8 @@ Status:          CAUTION
 Vertical drop:   8.7 m
 Scope ratio:     5.0:1 (chain, sand)
 Rode to pay out: 43.5 m
-Swing radius:    55.1 m (incl. 12.5 m LOA)
-Hazard margin:   14.9 m
+Swing radius:    55.2 m (incl. 12.5 m LOA)
+Hazard margin:   14.8 m
 ```
 
 ---
