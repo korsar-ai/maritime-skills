@@ -55,7 +55,7 @@ No `pip install`, no API keys, no runtime dependencies beyond Python 3.10+.
 | Skill | What it computes | CLI |
 | --- | --- | --- |
 | [`adriatic-weather-passage`](skills/adriatic-weather-passage/SKILL.md) | Live Open-Meteo wind, gusts & swell for 12 Adriatic harbours/channels (or any lat/lon), Bora/Jugo/Maestral regime classification, GO/CAUTION/NO-GO verdict, deep link to `map.korsar.ai` | `passage_brief.py` |
-| [`colregs-verifier`](skills/colregs-verifier/SKILL.md) | Deterministic IMO 1972 COLREGs: Rule 13 overtaking override, Rule 18 vessel hierarchy, Rule 12 sailing tacks, Rule 14/15 power crossing/head-on, Rule 19 restricted visibility, Rule 34/35 sound signals | `colregs.py` |
+| [`colregs-verifier`](skills/colregs-verifier/SKILL.md) | Deterministic IMO 1972 COLREGs: Rule 13 overtaking override, Rule 18 vessel hierarchy, Rule 12 sailing tacks, Rule 14/15 power crossing/head-on, Rule 18(d) draught-constrained vessels, Rule 19 restricted visibility, Rule 34/35 sound signals | `colregs.py` |
 | [`anchorage-scope-swing`](skills/anchorage-scope-swing/SKILL.md) | Vertical drop (depth + bow roller + tide), chain vs. mixed scope by wind & seabed holding, horizontal swing radius + LOA, hazard clearance verdict | `anchorage.py` |
 | [`ais-cpa-tcpa`](skills/ais-cpa-tcpa/SKILL.md) | Exact Closest Point of Approach (NM), Time to CPA (min), true/relative bearing, closing/opening state, CRITICAL/WARNING/MONITOR/CLEAR classification | `cpa.py` |
 | [`nmea-signalk-debug`](skills/nmea-signalk-debug/SKILL.md) | NMEA 0183 XOR checksum validator + RMC/MWV/HDT/DBT decoder + NMEA 2000 PGN lookup with SignalK path mapping | `nmea_debug.py` |

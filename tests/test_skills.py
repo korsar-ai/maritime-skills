@@ -240,6 +240,85 @@ class TestColregsNotInSight(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)['signal'], '1-short')
 
 
+class TestColregsConstrainedByDraught(unittest.TestCase):
+    """A draught-constrained (CBD) vessel is power-driven (Rule 3(h)); others avoid impeding her (Rule 18(d))."""
+
+    def roles(self, own: str, bearing: float | None, other_bearing: float | None) -> tuple[str, str]:
+        return (colregs.evaluate_encounter('cbd', own, relative_bearing=bearing)['own_role'],
+                colregs.evaluate_encounter(own, 'cbd', relative_bearing=other_bearing)['own_role'])
+
+    def test_both_sides_of_an_encounter(self) -> None:
+        cases = (
+            ('power', 45, 315, ('give-way', 'not-impede')),
+            ('power', 315, 45, ('stand-on', 'not-impede')),
+            ('power', 0, 0, ('both-give-way', 'not-impede')),
+            ('power', None, None, ('precaution', 'not-impede')),
+            ('sailing', 45, 315, ('give-way', 'not-impede')),
+            ('fishing', None, None, ('give-way', 'not-impede')),
+            ('cbd', 0, 0, ('both-give-way', 'both-give-way')),
+            ('cbd', 45, 315, ('give-way', 'stand-on')),
+            ('cbd', None, None, ('precaution', 'precaution')),
+        )
+        for other, bearing, other_bearing, roles in cases:
+            with self.subTest(other=other, bearing=bearing):
+                self.assertEqual(self.roles(other, bearing, other_bearing), roles)
+
+    def test_edge_bearings(self) -> None:
+        for rb, role in ((6, 'both-give-way'), (354, 'both-give-way'), (360, 'both-give-way'), (6.1, 'give-way'),
+                         (112.5, 'give-way'), (405, 'give-way'), (247.5, 'stand-on'), (-45, 'stand-on')):
+            res = colregs.evaluate_encounter('cbd', 'power', relative_bearing=rb)
+            self.assertEqual(res['own_role'], role, rb)
+
+    def test_power_advice_follows_the_bearing(self) -> None:
+        def action(rb: float | None) -> str:
+            return colregs.evaluate_encounter('power', 'cbd', relative_bearing=rb)['action']
+
+        self.assertIn('alter course to STARBOARD', action(0))
+        self.assertIn('on your starboard side: keep out of her way', action(45))
+        self.assertIn('avoid crossing ahead', action(45))
+        self.assertIn('on your port side: she must give way (Rule 15)', action(315))
+        self.assertIn('Do not alter course to port', action(315))
+        self.assertIn('Provide --relative-bearing', action(None))
+        for rb in (None, 0, 45, 315):
+            self.assertIn('must not impede', action(rb))
+            self.assertNotIn('must keep out of the way', action(rb))
+
+    def test_sail_and_fishing_advice(self) -> None:
+        for own in ('sailing', 'fishing'):
+            res = colregs.evaluate_encounter(own, 'cbd')
+            self.assertNotIn('must keep out of the way', res['action'])
+            for text in ('must not impede', 'she keeps out of your way (Rule 18(a))', 'likely action'):
+                self.assertIn(text, res['action'])
+
+    def test_notes(self) -> None:
+        for other in ('power', 'sailing', 'fishing'):
+            for res in (colregs.evaluate_encounter('cbd', other, relative_bearing=45),
+                        colregs.evaluate_encounter(other, 'cbd', relative_bearing=315)):
+                for text in ('Rule 28', 'Rules 9 and 10'):
+                    self.assertIn(text, res['note'])
+            own = colregs.evaluate_encounter('cbd', other, relative_bearing=45)['note']
+            self.assertIn('particular caution (Rule 18(d)(ii))', own)
+            self.assertIn('She must still avoid impeding you', own)
+
+    def test_earlier_rules_still_apply_first(self) -> None:
+        for own, target in (('cbd', 'power'), ('power', 'cbd'), ('cbd', 'sailing'), ('sailing', 'cbd')):
+            res = colregs.evaluate_encounter(own, target, 45, not_in_sight=True)
+            self.assertEqual(res['own_role'], 'no-stand-on')
+            self.assertEqual(colregs.evaluate_encounter(own, target, 45, overtaking=True)['own_role'], 'give-way')
+            self.assertEqual(colregs.evaluate_encounter(own, target, 180)['own_role'], 'stand-on')
+
+    def test_higher_and_unmodelled_types_are_unchanged(self) -> None:
+        for other, cbd_role, other_role in (('nuc', 'give-way', 'stand-on'), ('ram', 'give-way', 'stand-on'),
+                                            ('seaplane', 'stand-on', 'give-way'), ('wig', 'stand-on', 'give-way')):
+            self.assertEqual(self.roles(other, 45, 315), (cbd_role, other_role), other)
+
+    def test_cli(self) -> None:
+        r = run_script(['skills/colregs-verifier/scripts/colregs.py', '--own', 'power', '--target', 'cbd',
+                        '--relative-bearing', '315', '--json'])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)['own_role'], 'not-impede')
+
+
 class TestAnchorage(unittest.TestCase):
     def test_scope_and_clearance(self) -> None:
         safe = anchorage.calculate_anchorage(depth_m=6.0, bow_height_m=1.2, tide_rise_m=0.3, loa_m=12.0, wind_kt=12.0, rode='chain', bottom='sand', hazard_dist_m=80.0)
@@ -1023,6 +1102,20 @@ class TestExhaustive(unittest.TestCase):
                     self.assertEqual(res['own_role'], 'stand-on')
                 checked += 1
         self.assertEqual(checked, len(colregs.HIERARCHY) ** 2 * 3600)
+
+    def test_colregs_draught_constrained_sides_agree_at_every_tenth_of_a_degree(self) -> None:
+        for tenths in range(3600):
+            rb = tenths / 10
+            astern = 1125 < tenths < 2475
+            want = colregs.evaluate_encounter('power', 'power', relative_bearing=rb)['own_role']
+            for target in ('power', 'cbd'):
+                self.assertEqual(colregs.evaluate_encounter('cbd', target, relative_bearing=rb)['own_role'], want, rb)
+            for other in ('power', 'sailing', 'fishing'):
+                self.assertEqual(colregs.evaluate_encounter(other, 'cbd', relative_bearing=rb)['own_role'],
+                                 'stand-on' if astern else 'not-impede', (other, rb))
+            for other in ('sailing', 'fishing'):
+                self.assertEqual(colregs.evaluate_encounter('cbd', other, relative_bearing=rb)['own_role'],
+                                 'stand-on' if astern else 'give-way', (other, rb))
 
     def test_nmea_parser_rejects_cleanly_or_emits_strict_json(self) -> None:
         values = ('', 'A', 'N', 'E', '1', '-1', 'nan', 'inf', '1e999', '4330.5', '.', '999999')
