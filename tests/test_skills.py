@@ -1040,7 +1040,7 @@ class TestNmeaInvalid(unittest.TestCase):
                   'IIMWV,400,R,10,N,A', 'IIMWV,40,X,10,N,A', 'IIMWV,40,R,-1,N,A', 'IIMWV,40,R,10,Z,A', 'GPRMC,123519,A',
                   rmc.replace('4330.486', 'x.5'), rmc.replace('4330.486', '4375.000'), rmc.replace('4330.486', '9130.000'),
                   rmc.replace(',N,', ',Q,'), rmc.replace('01626.412', '18100.000'), rmc.replace(',7.4,', ',-7.4,'),
-                  'GPTXT,é']
+                  'GPTXT,é', 'GPGGA,1', 'GPGGA,123519,4330.486,N,01626.412,E,1,08,0.9,2.4,M,43.9,M,']
         for s in ['GPHDT,274.07,T*03', *map(self.sentence, bodies)]:
             with self.subTest(s), self.assertRaises(ValueError):
                 nmea_debug.parse_nmea0183(s)
@@ -1055,9 +1055,137 @@ class TestNmeaInvalid(unittest.TestCase):
 
     def test_valid_sentences_still_decode(self) -> None:
         for body in ('GPHDT,274.07,T', 'GPHDT,,T', 'IIMWV,40,T,10,M,V', 'GPRMC,123519,V,,,,,,,171226,,', 'SDDBT,,f,,M,,F',
-                     'PUBX,00,1', 'GPGGA,1'):
+                     'PUBX,00,1', 'GPGGA,123519,4330.486,N,01626.412,E,1,08,0.9,2.4,M,43.9,M,,'):
             with self.subTest(body):
                 self.assertTrue(nmea_debug.parse_nmea0183(self.sentence(body))['checksum_valid'])
+
+
+class TestNmeaGga(unittest.TestCase):
+    SCRIPT = 'skills/nmea-signalk-debug/scripts/nmea_debug.py'
+    FIX = 'GPGGA,123519,4330.486,N,01626.412,E,1,08,0.9,2.4,M,43.9,M,,'.split(',')
+    PATHS = {'lat': 'navigation.position', 'fix_quality': 'navigation.gnss.methodQuality',
+             'satellites': 'navigation.gnss.satellites', 'hdop': 'navigation.gnss.horizontalDilution',
+             'altitude_m': 'navigation.gnss.antennaAltitude', 'geoid_separation_m': 'navigation.gnss.geoidalSeparation',
+             'dgps_age_s': 'navigation.gnss.differentialAge',
+             'dgps_station_id': 'navigation.gnss.differentialReference'}
+
+    @classmethod
+    def body(cls, **fields: str) -> str:
+        names = ('address', 'time', 'lat', 'ns', 'lon', 'ew', 'quality', 'sats', 'hdop', 'alt', 'alt_unit',
+                 'geoid', 'geoid_unit', 'age', 'station')
+        parts = list(cls.FIX)
+        for name, value in fields.items():
+            parts[names.index(name)] = value
+        return ','.join(parts)
+
+    @classmethod
+    def decode(cls, **fields: str) -> dict:
+        return nmea_debug.parse_nmea0183(TestNmeaInvalid.sentence(cls.body(**fields)))['decoded']
+
+    def test_fix_decodes(self) -> None:
+        res = nmea_debug.parse_nmea0183('$GPGGA,123519,4330.486,N,01626.412,E,1,08,0.9,2.4,M,43.9,M,,*4C')
+        self.assertTrue(res['checksum_valid'])
+        want = {'utc_time': '123519', 'fix_quality': 1, 'fix_quality_text': 'GNSS Fix', 'valid': True,
+                'lat': 43.5081, 'lon': 16.4402, 'satellites': 8, 'hdop': 0.9, 'altitude_m': 2.4,
+                'geoid_separation_m': 43.9, 'dgps_age_s': None, 'dgps_station_id': None}
+        decoded = res['decoded']
+        self.assertEqual({k: decoded.get(k) for k in want}, want)
+        self.assertEqual(decoded['signalk'], [self.PATHS[k] for k in (
+            'lat', 'fix_quality', 'satellites', 'hdop', 'altitude_m', 'geoid_separation_m')])
+        self.assertEqual(self.decode(address='GNGGA'), decoded)
+
+    def test_no_fix_sentence(self) -> None:
+        decoded = nmea_debug.parse_nmea0183('$GPGGA,123519,,,,,0,00,99.9,,M,,M,,*7C')['decoded']
+        self.assertEqual((decoded['lat'], decoded['lon'], decoded['valid'], decoded['satellites']), (None, None, False, 0))
+        self.assertNotIn('navigation.position', decoded['signalk'])
+
+    def test_cold_start_without_time_is_null(self) -> None:
+        res = nmea_debug.parse_nmea0183('$GPGGA,,,,,,0,00,99.99,,,,,,*48')
+        self.assertTrue(res['checksum_valid'])
+        self.assertIsNone(res['decoded']['utc_time'])
+
+    def test_every_empty_field_is_null(self) -> None:
+        """Each field emptied in turn, and all at once: the decoded key is null, never ''."""
+        keys = {'time': 'utc_time', 'lat': 'lat', 'lon': 'lon', 'quality': 'fix_quality', 'sats': 'satellites',
+                'hdop': 'hdop', 'alt': 'altitude_m', 'geoid': 'geoid_separation_m', 'age': 'dgps_age_s',
+                'station': 'dgps_station_id'}
+        for name, key in keys.items():
+            with self.subTest(name):
+                self.assertIsNone(self.decode(**{name: ''})[key])
+        empty = self.decode(**{name: '' for name in (*keys, 'ns', 'ew', 'alt_unit', 'geoid_unit')})
+        self.assertEqual(empty, {**dict.fromkeys(keys.values()), 'fix_quality_text': None, 'valid': False,
+                                 'signalk': []})
+
+    def test_hemispheres_negative_heights_and_dgps(self) -> None:
+        d = self.decode(ns='S', ew='W', quality='2', alt='-3.5', geoid='-30.2', age='4.5', station='1023', sats='17')
+        self.assertEqual((d['lat'], d['lon'], d['altitude_m'], d['geoid_separation_m']), (-43.5081, -16.4402, -3.5, -30.2))
+        self.assertEqual((d['dgps_age_s'], d['dgps_station_id'], d['satellites']), (4.5, 1023, 17))
+        self.assertEqual(d['signalk'], list(self.PATHS.values()))
+
+    def test_position_only_with_a_fix(self) -> None:
+        """Every quality value against latitude and longitude present or missing."""
+        qualities = ('', *'0123456789')
+        for quality, has_lat, has_lon in itertools.product(qualities, (True, False), (True, False)):
+            with self.subTest(quality=quality, has_lat=has_lat, has_lon=has_lon):
+                fields = {'quality': quality, 'age': '3', 'station': '7'}
+                if not has_lat:
+                    fields.update(lat='', ns='')
+                if not has_lon:
+                    fields.update(lon='', ew='')
+                if quality == '9':
+                    with self.assertRaises(ValueError):
+                        self.decode(**fields)
+                    continue
+                d = self.decode(**fields)
+                fix = quality not in ('', '0')
+                position = fix and has_lat and has_lon
+                self.assertEqual((d['lat'], d['lon']), (43.5081, 16.4402) if position else (None, None))
+                self.assertEqual(d['valid'], position and quality in '12345')
+                self.assertEqual((d['altitude_m'], d['geoid_separation_m']), (2.4, 43.9) if fix else (None, None))
+                self.assertEqual(d['signalk'], [path for key, path in self.PATHS.items()
+                                                if (position if key == 'lat' else d[key] is not None)])
+
+    def test_malformed_rejected(self) -> None:
+        cases = [{'quality': q} for q in ('9', 'abc', '01', '-1', ' 1')]
+        cases += [{'ns': ''}, {'ns': 'E'}, {'ew': ''}, {'ew': 'N'}, {'lat': '4375.000'}, {'lon': 'x'},
+                  {'alt_unit': 'F'}, {'geoid_unit': 'F'}, {'alt': 'x'}, {'alt': 'inf'}, {'geoid': 'nan'},
+                  {'hdop': '-1'}, {'age': '-1'}, {'sats': '8.5'}, {'sats': '-1'}, {'sats': '1_0'}, {'sats': '+8'},
+                  {'station': '1024'}, {'station': '1.5'}]
+        # A lost fix does not excuse a malformed field.
+        cases += [{**case, 'quality': '0'} for case in
+                  ({'lat': '4375.000'}, {'ew': ''}, {'alt': 'x'}, {'alt_unit': 'F'}, {'geoid': 'x'})]
+        for case in cases:
+            with self.subTest(case), self.assertRaises(ValueError):
+                self.decode(**case)
+
+    def test_cli_truncated_gives_no_result(self) -> None:
+        for body in ('GPGGA,1', 'GPGGA,123519,4330.486,N,01626.412,E,1'):
+            r = run_script([self.SCRIPT, '--nmea', TestNmeaInvalid.sentence(body)])
+            self.assertEqual((r.returncode, r.stdout), (2, ''), r.stderr)
+
+    def test_every_one_or_two_field_mutation_is_safe(self) -> None:
+        values = ('', 'A', 'M', 'N', 'S', 'E', 'W', '0', '1', '6', '9', '-1', 'nan', 'inf', '1e999', '4330.5', '999999')
+        decoded = 0
+        for i, j in itertools.combinations_with_replacement(range(1, len(self.FIX)), 2):
+            for a, b in itertools.product(values, repeat=2):
+                parts = list(self.FIX)
+                parts[i], parts[j] = a, b
+                try:
+                    res = nmea_debug.parse_nmea0183('$' + ','.join(parts))
+                except ValueError:
+                    continue
+                json.dumps(res, allow_nan=False)
+                d = res['decoded']
+                self.assertNotIn('', d.values(), parts)
+                has_position = d['lat'] is not None
+                self.assertEqual(has_position, d['lon'] is not None, parts)
+                self.assertEqual(has_position, 'navigation.position' in d['signalk'], parts)
+                if d['valid']:
+                    self.assertTrue(has_position, parts)
+                if not d['fix_quality']:
+                    self.assertEqual((d['lat'], d['altitude_m'], d['geoid_separation_m']), (None, None, None), parts)
+                decoded += 1
+        self.assertGreater(decoded, 1000)
 
 
 class TestColregsSignalInput(unittest.TestCase):
@@ -1119,7 +1247,7 @@ class TestExhaustive(unittest.TestCase):
 
     def test_nmea_parser_rejects_cleanly_or_emits_strict_json(self) -> None:
         values = ('', 'A', 'N', 'E', '1', '-1', 'nan', 'inf', '1e999', '4330.5', '.', '999999')
-        for kind, n in (('HDT', 1), ('DBT', 3), ('MWV', 5), ('RMC', 9)):
+        for kind, n in (('HDT', 1), ('DBT', 3), ('MWV', 5), ('RMC', 9), ('GGA', 14)):
             for i, j in itertools.product(range(n), repeat=2):
                 for a, b in itertools.product(values, repeat=2):
                     fields = [''] * n
