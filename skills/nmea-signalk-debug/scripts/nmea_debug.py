@@ -30,6 +30,22 @@ MWV_REFERENCES = {
     '': ('unknown', ()),
 }
 
+# GGA fix quality 0-8, worded as in Signal K's nmea0183-signalk.
+GGA_QUALITY = ('no GPS', 'GNSS Fix', 'DGNSS fix', 'Precise GNSS', 'RTK fixed integer', 'RTK float',
+               'Estimated (DR) mode', 'Manual input', 'Simulator mode')
+
+# Decoded GGA key -> Signal K path, listed only when the value is present (lon shares lat's path).
+GGA_PATHS = {
+    'lat': 'navigation.position',
+    'fix_quality': 'navigation.gnss.methodQuality',
+    'satellites': 'navigation.gnss.satellites',
+    'hdop': 'navigation.gnss.horizontalDilution',
+    'altitude_m': 'navigation.gnss.antennaAltitude',
+    'geoid_separation_m': 'navigation.gnss.geoidalSeparation',
+    'dgps_age_s': 'navigation.gnss.differentialAge',
+    'dgps_station_id': 'navigation.gnss.differentialReference',
+}
+
 
 def nmea_checksum(body: str) -> str:
     acc = 0
@@ -49,6 +65,16 @@ def _num(val: str, name: str, low: float = 0.0, high: float = math.inf) -> float
     if not (math.isfinite(x) and low <= x <= high):
         raise ValueError(f'{name} out of range: {val!r}')
     return x
+
+
+def _int(val: str, name: str, high: float = math.inf) -> int | None:
+    """A whole-number field: None when empty, otherwise digits only and at most high."""
+    if not val:
+        return None
+    # int() alone would also take '+8', ' 8' and '1_0'.
+    if not re.fullmatch(r'[0-9]+', val) or int(val) > high:
+        raise ValueError(f'{name} must be a whole number in range: {val!r}')
+    return int(val)
 
 
 def _choice(val: str, name: str, allowed: tuple[str, ...]) -> str:
@@ -72,7 +98,41 @@ def _dm_to_deg(val: str, hemi: str, name: str, hemis: tuple[str, str], limit: fl
 
 
 # Fields needed, including the address, to decode each supported sentence type.
-MIN_FIELDS = {'RMC': 10, 'MWV': 6, 'HDT': 2, 'DBT': 4}
+MIN_FIELDS = {'RMC': 10, 'GGA': 15, 'MWV': 6, 'HDT': 2, 'DBT': 4}
+
+
+def _decode_gga(parts: list[str]) -> dict[str, Any]:
+    text = _choice(parts[6], 'fix quality', tuple('012345678'))
+    quality = int(text) if text else None
+    # Every field is validated before a missing fix blanks it.
+    lat = _dm_to_deg(parts[2], parts[3], 'latitude', ('N', 'S'), 90)
+    lon = _dm_to_deg(parts[4], parts[5], 'longitude', ('E', 'W'), 180)
+    altitude = _num(parts[9], 'altitude', low=-math.inf)
+    _choice(parts[10], 'altitude unit', ('M',))
+    geoid = _num(parts[11], 'geoid separation', low=-math.inf)
+    _choice(parts[12], 'geoid separation unit', ('M',))
+    # Receivers may keep sending their last position and height after losing the fix.
+    if not quality:
+        lat = lon = altitude = geoid = None
+    if lat is None or lon is None:
+        lat = lon = None
+    decoded: dict[str, Any] = {
+        'utc_time': parts[1],
+        'fix_quality': quality,
+        'fix_quality_text': None if quality is None else GGA_QUALITY[quality],
+        # 6-8 (dead reckoning, manual, simulator) are positions but not satellite fixes.
+        'valid': lat is not None and quality in (1, 2, 3, 4, 5),
+        'lat': lat,
+        'lon': lon,
+        'satellites': _int(parts[7], 'satellites'),
+        'hdop': _num(parts[8], 'HDOP'),
+        'altitude_m': altitude,
+        'geoid_separation_m': geoid,
+        'dgps_age_s': _num(parts[13], 'DGPS age'),
+        'dgps_station_id': _int(parts[14], 'DGPS station ID', high=1023),
+    }
+    decoded['signalk'] = [path for key, path in GGA_PATHS.items() if decoded[key] is not None]
+    return decoded
 
 
 def parse_nmea0183(sentence: str) -> dict[str, Any]:
@@ -104,6 +164,8 @@ def parse_nmea0183(sentence: str) -> dict[str, Any]:
             'date_ddmmyy': parts[9],
             'signalk': ['navigation.position', 'navigation.speedOverGround', 'navigation.courseOverGroundTrue'],
         }
+    elif msg_type == 'GGA':
+        decoded = _decode_gga(parts)
     elif msg_type == 'MWV':
         units = _choice(parts[4], 'wind speed unit', ('N', 'M', 'K', 'S'))
         reference, paths = MWV_REFERENCES[_choice(parts[2], 'wind reference', ('R', 'T'))]

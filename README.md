@@ -58,7 +58,7 @@ No `pip install`, no API keys, no runtime dependencies beyond Python 3.10+.
 | [`colregs-verifier`](skills/colregs-verifier/SKILL.md) | Deterministic IMO 1972 COLREGs: Rule 13 overtaking override, Rule 18 vessel hierarchy, Rule 12 sailing tacks, Rule 14/15 power crossing/head-on, Rule 18(d) draught-constrained vessels, Rule 19 restricted visibility, Rule 34/35 sound signals | `colregs.py` |
 | [`anchorage-scope-swing`](skills/anchorage-scope-swing/SKILL.md) | Vertical drop (depth + bow roller + tide), chain vs. mixed scope by wind & seabed holding, horizontal swing radius + LOA, hazard clearance verdict | `anchorage.py` |
 | [`ais-cpa-tcpa`](skills/ais-cpa-tcpa/SKILL.md) | Exact Closest Point of Approach (NM), Time to CPA (min), true/relative bearing, closing/opening state, CRITICAL/WARNING/MONITOR/CLEAR classification | `cpa.py` |
-| [`nmea-signalk-debug`](skills/nmea-signalk-debug/SKILL.md) | NMEA 0183 XOR checksum validator + RMC/MWV/HDT/DBT decoder + NMEA 2000 PGN lookup with SignalK path mapping | `nmea_debug.py` |
+| [`nmea-signalk-debug`](skills/nmea-signalk-debug/SKILL.md) | NMEA 0183 XOR checksum validator + RMC/GGA/MWV/HDT/DBT decoder + NMEA 2000 PGN lookup with SignalK path mapping | `nmea_debug.py` |
 | [`radar-thermal-horizon`](skills/radar-thermal-horizon/SKILL.md) | Geometric optical/thermal horizon and 4/3-Earth radar/VHF horizon in NM & km for mast-mounted sensors | `horizon.py` |
 | [`tide-rule-of-twelfths`](skills/tide-rule-of-twelfths/SKILL.md) | Tide height at any time between low and high water by rule of twelfths (interpolated, any duration) | `tide.py` |
 | [`dead-reckoning-fix`](skills/dead-reckoning-fix/SKILL.md) | Rhumb-line DR position from course/speed/time, set & drift from an observed fix | `dr.py` |
@@ -129,6 +129,57 @@ Scope ratio:     5.0:1 (chain, sand)
 Rode to pay out: 43.5 m
 Swing radius:    55.2 m (incl. 12.5 m LOA)
 Hazard margin:   14.8 m
+```
+
+### 5. Does My GPS Have a Fix?
+This GGA sentence has a valid checksum, but the receiver has no fix:
+
+```bash
+python3 skills/nmea-signalk-debug/scripts/nmea_debug.py --nmea '$GPGGA,123519,,,,,0,00,99.9,,M,,M,,*7C'
+```
+```text
+{
+  "talker": "GP",
+  "type": "GGA",
+  "checksum_valid": true,
+  "checksum_given": "7C",
+  "checksum_expected": "7C",
+  "fields": [
+    "123519",
+    "",
+    "",
+    "",
+    "",
+    "0",
+    "00",
+    "99.9",
+    "",
+    "M",
+    "",
+    "M",
+    "",
+    ""
+  ],
+  "decoded": {
+    "utc_time": "123519",
+    "fix_quality": 0,
+    "fix_quality_text": "no GPS",
+    "valid": false,
+    "lat": null,
+    "lon": null,
+    "satellites": 0,
+    "hdop": 99.9,
+    "altitude_m": null,
+    "geoid_separation_m": null,
+    "dgps_age_s": null,
+    "dgps_station_id": null,
+    "signalk": [
+      "navigation.gnss.methodQuality",
+      "navigation.gnss.satellites",
+      "navigation.gnss.horizontalDilution"
+    ]
+  }
+}
 ```
 
 ---
