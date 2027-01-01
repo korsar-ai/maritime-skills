@@ -9,7 +9,7 @@ Use this skill to verify checksums, decode raw NMEA sentences, map NMEA 2000 PGN
 
 A wrong checksum is reported as `checksum_valid: false`. A sentence that cannot be parsed (no `$`/`!`, truncated, non-numeric or out-of-range field) exits 2 with no result.
 
-A GGA sentence answers "does my GPS have a fix?". `fix_quality` 0 or empty means no fix: `lat`, `lon`, `altitude_m` and `geoid_separation_m` are null even if the receiver still sends its last values. `valid` is true only for quality 1–5 with a position; 6 (dead reckoning), 7 (manual) and 8 (simulator) keep the position with `valid: false`. `signalk` lists only the paths that have a value.
+A GGA sentence answers "does my GPS have a fix?". `fix_quality` 0 or empty means no fix: `lat`, `lon`, `altitude_m` and `geoid_separation_m` are null even if the receiver still sends its last values. `valid` is true only for quality 1–5 with a position; 6 (dead reckoning), 7 (manual) and 8 (simulator) keep the position with `valid: false`. `signalk` lists only the paths that have a value. `valid` describes the fix, not the transmission: also check `checksum_valid` before trusting the data.
 
 An MWV sentence's reference field picks the SignalK paths: `R` gives `environment.wind.angleApparent` and `speedApparent`, `T` gives `environment.wind.angleTrueWater` and `speedTrue`, and an empty field gives `reference: unknown` and no paths. The decoded values are not converted to SignalK units: the angle stays 0–360° (SignalK wants radians, port negative, so 315° is -45°) and the speed stays in the sentence's `units` (SignalK wants m/s).
 

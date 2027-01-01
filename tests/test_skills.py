@@ -1099,6 +1099,23 @@ class TestNmeaGga(unittest.TestCase):
         self.assertEqual((decoded['lat'], decoded['lon'], decoded['valid'], decoded['satellites']), (None, None, False, 0))
         self.assertNotIn('navigation.position', decoded['signalk'])
 
+    def test_cold_start_without_time_is_null(self) -> None:
+        res = nmea_debug.parse_nmea0183('$GPGGA,,,,,,0,00,99.99,,,,,,*48')
+        self.assertTrue(res['checksum_valid'])
+        self.assertIsNone(res['decoded']['utc_time'])
+
+    def test_every_empty_field_is_null(self) -> None:
+        """Each field emptied in turn, and all at once: the decoded key is null, never ''."""
+        keys = {'time': 'utc_time', 'lat': 'lat', 'lon': 'lon', 'quality': 'fix_quality', 'sats': 'satellites',
+                'hdop': 'hdop', 'alt': 'altitude_m', 'geoid': 'geoid_separation_m', 'age': 'dgps_age_s',
+                'station': 'dgps_station_id'}
+        for name, key in keys.items():
+            with self.subTest(name):
+                self.assertIsNone(self.decode(**{name: ''})[key])
+        empty = self.decode(**{name: '' for name in (*keys, 'ns', 'ew', 'alt_unit', 'geoid_unit')})
+        self.assertEqual(empty, {**dict.fromkeys(keys.values()), 'fix_quality_text': None, 'valid': False,
+                                 'signalk': []})
+
     def test_hemispheres_negative_heights_and_dgps(self) -> None:
         d = self.decode(ns='S', ew='W', quality='2', alt='-3.5', geoid='-30.2', age='4.5', station='1023', sats='17')
         self.assertEqual((d['lat'], d['lon'], d['altitude_m'], d['geoid_separation_m']), (-43.5081, -16.4402, -3.5, -30.2))
@@ -1159,6 +1176,7 @@ class TestNmeaGga(unittest.TestCase):
                     continue
                 json.dumps(res, allow_nan=False)
                 d = res['decoded']
+                self.assertNotIn('', d.values(), parts)
                 has_position = d['lat'] is not None
                 self.assertEqual(has_position, d['lon'] is not None, parts)
                 self.assertEqual(has_position, 'navigation.position' in d['signalk'], parts)

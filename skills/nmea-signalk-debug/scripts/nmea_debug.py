@@ -117,7 +117,7 @@ def _decode_gga(parts: list[str]) -> dict[str, Any]:
     if lat is None or lon is None:
         lat = lon = None
     decoded: dict[str, Any] = {
-        'utc_time': parts[1],
+        'utc_time': parts[1] or None,
         'fix_quality': quality,
         'fix_quality_text': None if quality is None else GGA_QUALITY[quality],
         # 6-8 (dead reckoning, manual, simulator) are positions but not satellite fixes.
