@@ -1188,6 +1188,74 @@ class TestNmeaGga(unittest.TestCase):
         self.assertGreater(decoded, 1000)
 
 
+class TestNmeaRmc(unittest.TestCase):
+    FIX = 'GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W'.split(',')
+    NAMES = ('address', 'time', 'status', 'lat', 'ns', 'lon', 'ew', 'sog', 'cog', 'date')
+    PATHS = {'lat': 'navigation.position', 'sog_kt': 'navigation.speedOverGround',
+             'cog_deg': 'navigation.courseOverGroundTrue'}
+
+    @classmethod
+    def decode(cls, **fields: str) -> dict:
+        parts = list(cls.FIX)
+        for name, value in fields.items():
+            parts[cls.NAMES.index(name)] = value
+        return nmea_debug.parse_nmea0183(TestNmeaInvalid.sentence(','.join(parts)))['decoded']
+
+    def test_void_rmc_reports_no_fix(self) -> None:
+        res = nmea_debug.parse_nmea0183(
+            '$GPRMC,123519,V,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*7D')
+        self.assertTrue(res['checksum_valid'])
+        d = res['decoded']
+        self.assertEqual((d['valid'], d['lat'], d['lon'], d['sog_kt'], d['cog_deg'], d['signalk']),
+                         (False, None, None, None, None, []))
+        self.assertEqual(res['fields'][2:8], ['4807.038', 'N', '01131.000', 'E', '022.4', '084.4'])
+
+    def test_values_only_from_an_active_sentence(self) -> None:
+        """Every status against latitude, longitude, speed and course each present or missing."""
+        for status, *has in itertools.product(('A', 'V', ''), *[(True, False)] * 4):
+            has_lat, has_lon, has_sog, has_cog = has
+            with self.subTest(status=status, has=has):
+                fields = {'status': status}
+                if not has_lat:
+                    fields.update(lat='', ns='')
+                if not has_lon:
+                    fields.update(lon='', ew='')
+                if not has_sog:
+                    fields.update(sog='')
+                if not has_cog:
+                    fields.update(cog='')
+                d = self.decode(**fields)
+                active = status == 'A'
+                position = active and has_lat and has_lon
+                want = {'lat': 48.1173 if position else None, 'lon': 11.516667 if position else None,
+                        'sog_kt': 22.4 if active and has_sog else None,
+                        'cog_deg': 84.4 if active and has_cog else None}
+                self.assertEqual({k: d[k] for k in want}, want)
+                self.assertIs(d['valid'], position)
+                self.assertEqual(d['signalk'], [path for key, path in self.PATHS.items() if want[key] is not None])
+
+    def test_zero_values_are_kept(self) -> None:
+        d = self.decode(lat='0000.000', lon='00000.000', sog='0', cog='0')
+        self.assertEqual((d['valid'], d['lat'], d['lon'], d['sog_kt'], d['cog_deg']), (True, 0, 0, 0, 0))
+        self.assertEqual(d['signalk'], list(self.PATHS.values()))
+
+    def test_void_still_rejects_malformed_fields(self) -> None:
+        for case in ({'lat': '4375.000'}, {'lat': 'x'}, {'ns': ''}, {'lon': '18100.000'}, {'ew': 'N'},
+                     {'sog': '-1'}, {'sog': 'nan'}, {'cog': '361'}):
+            for status in ('V', ''):
+                with self.subTest(case=case, status=status), self.assertRaises(ValueError):
+                    self.decode(status=status, **case)
+
+    def test_any_talker_and_checksum_leave_decoding_alone(self) -> None:
+        for status in ('A', 'V'):
+            decoded = self.decode(status=status)
+            self.assertEqual(self.decode(address='GNRMC', status=status), decoded)
+            body = ','.join([*self.FIX[:2], status, *self.FIX[3:]])
+            bad = nmea_debug.parse_nmea0183(f'${body}*ZZ')
+            self.assertFalse(bad['checksum_valid'])
+            self.assertEqual(bad['decoded'], decoded)
+
+
 class TestColregsSignalInput(unittest.TestCase):
     def test_signal_lookup_still_validates_bearing(self) -> None:
         r = run_script(['skills/colregs-verifier/scripts/colregs.py', '--signal', '1-short', '--relative-bearing', 'nan'])
