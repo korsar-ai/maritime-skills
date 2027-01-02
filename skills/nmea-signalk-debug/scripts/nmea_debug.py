@@ -135,6 +135,39 @@ def _decode_gga(parts: list[str]) -> dict[str, Any]:
     return decoded
 
 
+# Decoded RMC key -> Signal K path, listed only when the value is present (lon shares lat's path).
+RMC_PATHS = {
+    'lat': 'navigation.position',
+    'sog_kt': 'navigation.speedOverGround',
+    'cog_deg': 'navigation.courseOverGroundTrue',
+}
+
+
+def _decode_rmc(parts: list[str]) -> dict[str, Any]:
+    status = _choice(parts[2], 'status', ('A', 'V'))
+    # Every field is validated before a void status blanks it.
+    lat = _dm_to_deg(parts[3], parts[4], 'latitude', ('N', 'S'), 90)
+    lon = _dm_to_deg(parts[5], parts[6], 'longitude', ('E', 'W'), 180)
+    sog = _num(parts[7], 'speed over ground')
+    cog = _num(parts[8], 'course over ground', high=360)
+    # A void sentence may still carry the last or an estimated position, speed and course.
+    if status != 'A':
+        lat = lon = sog = cog = None
+    if lat is None or lon is None:
+        lat = lon = None
+    decoded: dict[str, Any] = {
+        'utc_time': parts[1],
+        'valid': lat is not None,
+        'lat': lat,
+        'lon': lon,
+        'sog_kt': sog,
+        'cog_deg': cog,
+        'date_ddmmyy': parts[9],
+    }
+    decoded['signalk'] = [path for key, path in RMC_PATHS.items() if decoded[key] is not None]
+    return decoded
+
+
 def parse_nmea0183(sentence: str) -> dict[str, Any]:
     s = sentence.strip()
     if not s or s[0] not in ('$', '!'):
@@ -154,16 +187,7 @@ def parse_nmea0183(sentence: str) -> dict[str, Any]:
     decoded: dict[str, Any] = {}
 
     if msg_type == 'RMC':
-        decoded = {
-            'utc_time': parts[1],
-            'valid': _choice(parts[2], 'status', ('A', 'V')) == 'A',
-            'lat': _dm_to_deg(parts[3], parts[4], 'latitude', ('N', 'S'), 90),
-            'lon': _dm_to_deg(parts[5], parts[6], 'longitude', ('E', 'W'), 180),
-            'sog_kt': _num(parts[7], 'speed over ground'),
-            'cog_deg': _num(parts[8], 'course over ground', high=360),
-            'date_ddmmyy': parts[9],
-            'signalk': ['navigation.position', 'navigation.speedOverGround', 'navigation.courseOverGroundTrue'],
-        }
+        decoded = _decode_rmc(parts)
     elif msg_type == 'GGA':
         decoded = _decode_gga(parts)
     elif msg_type == 'MWV':
